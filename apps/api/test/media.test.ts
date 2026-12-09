@@ -10,6 +10,11 @@ vi.mock("../src/lib/storage.js", () => ({
     stored.set(key, { body, contentType, lastModified: new Date() });
   },
   mediaUrl: (key: string | null | undefined) => (key ? `https://media.example.com/${key}` : null),
+  getObject: async (key: string) => {
+    const obj = stored.get(key);
+    if (!obj) throw new Error(`no such key ${key}`);
+    return obj.body;
+  },
   listObjects: async (prefix: string) =>
     [...stored.entries()].filter(([k]) => k.startsWith(prefix)).map(([key, v]) => ({ key, lastModified: v.lastModified })),
   deleteObjects: async (keys: string[]) => {
@@ -22,7 +27,7 @@ vi.mock("../src/lib/storage.js", () => ({
 
 const { adminJwt, apiToken, as, draftBody, seedEntities, setupDb, teardownDb } = await import("./helpers.js");
 const { Collab } = await import("../src/models/collab.js");
-const { cleanupUploads } = await import("../src/services/media.js");
+const { backfillVariants, cleanupUploads, variantKey } = await import("../src/services/media.js");
 
 let admin: string;
 let e: Awaited<ReturnType<typeof seedEntities>>;
@@ -68,6 +73,18 @@ describe("POST /v1/admin/media", () => {
     // Same image again → same key (stored once by content).
     const again = await upload(admin, await jpeg(3000, 2000));
     expect(again.body.data.storageKey).toBe(storageKey);
+  });
+
+  it("stores narrower srcset variants next to the upload", async () => {
+    const { storageKey } = (await upload(admin, await jpeg(1000, 1500))).body.data; // rotated: 1500×1000
+    for (const w of [384, 768]) {
+      const v = stored.get(variantKey(storageKey, w))!;
+      expect(v.contentType).toBe("image/webp");
+      expect((await sharp(v.body).metadata()).width).toBe(w);
+    }
+    // Narrower than every variant: only the upload itself.
+    const small = (await upload(admin, await jpeg(200, 300))).body.data.storageKey;
+    expect([...stored.keys()].filter((k) => k.startsWith(small.replace(/\.webp$/, "")))).toEqual([small]);
   });
 
   it("keeps small images at their size and accepts PNG and WebP", async () => {
@@ -164,6 +181,23 @@ describe("cleanup-uploads", () => {
     await Collab.deleteOne({ slug: "cleanup-check" });
   });
 
+  it("treats variants like their upload", async () => {
+    const used = (await upload(admin, await jpeg(800, 1000))).body.data.storageKey;
+    const orphan = (await upload(admin, await jpeg(801, 1000))).body.data.storageKey;
+    await Collab.create({
+      slug: "cleanup-variants",
+      i18n: { ko: { title: "가", summary: "나" }, en: { title: "A", summary: "B" } },
+      sources: [{ url: "https://example.com/c" }],
+      cover: { storageKey: used },
+    });
+    const old = new Date(Date.now() - 10 * 86_400_000);
+    for (const v of stored.values()) v.lastModified = old;
+    expect(await cleanupUploads()).toEqual({ deleted: 3 });
+    expect(deleted.sort()).toEqual([orphan, variantKey(orphan, 384), variantKey(orphan, 768)].sort());
+    expect(stored.has(variantKey(used, 384)) && stored.has(variantKey(used, 768))).toBe(true);
+    await Collab.deleteOne({ slug: "cleanup-variants" });
+  });
+
   it("keeps uploads used as property images", async () => {
     const key = (await upload(admin, await jpeg(103, 50))).body.data.storageKey;
     stored.get(key)!.lastModified = new Date(Date.now() - 10 * 86_400_000);
@@ -171,5 +205,19 @@ describe("cleanup-uploads", () => {
     expect(res.body.data.image).toMatchObject({ storageKey: key, url: `https://media.example.com/${key}` });
     expect(await cleanupUploads()).toEqual({ deleted: 0 });
     expect(stored.has(key)).toBe(true);
+  });
+});
+
+describe("media-variants backfill", () => {
+  it("makes only the missing variants of older uploads", async () => {
+    const { storageKey } = (await upload(admin, await jpeg(900, 1200))).body.data; // 1200×900
+    stored.delete(variantKey(storageKey, 384));
+    stored.delete(variantKey(storageKey, 768));
+    const small = (await upload(admin, await jpeg(100, 100))).body.data.storageKey;
+    expect(await backfillVariants()).toEqual({ uploads: 2, created: 2, failed: 0 });
+    expect((await sharp(stored.get(variantKey(storageKey, 768))!.body).metadata()).width).toBe(768);
+    expect(stored.has(variantKey(small, 384))).toBe(false);
+    // Nothing left to do on a second run.
+    expect(await backfillVariants()).toEqual({ uploads: 2, created: 0, failed: 0 });
   });
 });

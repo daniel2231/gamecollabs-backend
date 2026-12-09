@@ -10,6 +10,7 @@ import { JOBS, runJob } from "../jobs/index.js";
 import { migrateMdx } from "./migrate.js";
 import { flagContentTba } from "./contentTba.js";
 import { fixPublishedAt } from "./publishedAt.js";
+import { backfillVariants } from "../services/media.js";
 import { Collab } from "../models/collab.js";
 import { Company, Property } from "../models/entities.js";
 import { IngestRun, Revision, Submission } from "../models/support.js";
@@ -34,6 +35,8 @@ Commands:
                                        --apply sets contentTba on them (or only on --slugs) and queues a re-check
   fix-published-at [--apply]           List collabs whose publication date is in the future (old migrations
                                        copied the start date); --apply moves it to when they were created
+  media-variants                       Make the missing narrow copies (srcset variants) of uploaded covers.
+                                       Run once after deploying, before turning on MEDIA_VARIANTS in the frontend
   job <name>                           Run a periodic job now (${Object.keys(JOBS).join(", ")})
 `;
 
@@ -138,6 +141,9 @@ async function main() {
       }
       case "fix-published-at":
         console.log(JSON.stringify(await fixPublishedAt({ apply: values.apply }), null, 2));
+        break;
+      case "media-variants":
+        console.log(JSON.stringify(await backfillVariants(), null, 2));
         break;
       case "job": {
         const name = positionals[0];
