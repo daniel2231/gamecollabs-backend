@@ -87,14 +87,14 @@ describe("patch schemas", () => {
 });
 
 describe("SubmissionInput feedback", () => {
-  const base = { kind: "feedback", category: "bug", note: "Filters reset after paging." } as const;
-  it("accepts feedback with an optional site path and member id", () => {
+  const base = { kind: "feedback", category: "bug", note: "Filters reset after paging.", member: "0123456789abcdef01234567" } as const;
+  it("accepts member feedback with an optional site path", () => {
     expect(SubmissionInput.safeParse(base).success).toBe(true);
-    expect(SubmissionInput.safeParse({ ...base, path: "/en/collabs/foo?x=1", member: "0123456789abcdef01234567" }).success).toBe(true);
+    expect(SubmissionInput.safeParse({ ...base, path: "/en/collabs/foo?x=1" }).success).toBe(true);
   });
-  it("requires category and a 5+ character note, and rejects non-site paths and collab", () => {
+  it("requires member, category and a 5+ character note, and rejects non-site paths and collab", () => {
     const issues = (v: Record<string, unknown>) => SubmissionInput.safeParse(v).error?.issues.map((i) => i.path.join("."));
-    expect(issues({ kind: "feedback", note: "hi" })).toEqual(expect.arrayContaining(["category", "note"]));
+    expect(issues({ kind: "feedback", note: "hi" })).toEqual(expect.arrayContaining(["category", "member", "note"]));
     expect(issues({ ...base, path: "https://example.com/" })).toEqual(["path"]);
     expect(issues({ ...base, path: "//example.com/" })).toEqual(["path"]);
     expect(issues({ ...base, path: "/a b" })).toEqual(["path"]);

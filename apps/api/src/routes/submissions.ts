@@ -52,12 +52,13 @@ submissionsRouter.post(
       if (!collab) throw notFound("collab");
       collabId = collab._id;
     }
-    // The Next.js server sets member from its session. A member that was blocked or deleted
-    // in the meantime does not fail the feedback; it is stored without the link.
+    // Feedback is members-only. The Next.js server sets member from its session; a member
+    // that was blocked or deleted since signing in is refused like an expired session.
     let memberId: Types.ObjectId | null = null;
-    if (input.kind === "feedback" && input.member) {
+    if (input.kind === "feedback") {
       const member = await Member.findOne({ _id: input.member, active: true }, { _id: 1 }).lean();
-      memberId = member?._id ?? null;
+      if (!member) throw new HttpError(403, "member_inactive", "feedback requires an active member");
+      memberId = member._id;
     }
     const path = input.kind === "feedback" ? (input.path ?? null) : null;
     const category = input.kind === "feedback" ? (input.category ?? null) : null;

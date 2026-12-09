@@ -121,8 +121,8 @@ export const SitePath = z
  * Visitor report relayed by the Next.js server.
  * tip: a collab we do not list yet (url required).
  * correction: something wrong on a published collab (collab slug and note required, url optional).
- * feedback: about the site itself (note and category required; path = page the visitor was on;
- *   member = the signed-in member, set by the Next.js server from its session, never from form input).
+ * feedback: about the site itself, from signed-in members only (note, category and member required;
+ *   member is set by the Next.js server from its session, never from form input; path = page the member was on).
  */
 export const SubmissionInput = z
   .object({
@@ -151,6 +151,7 @@ export const SubmissionInput = z
     if (v.kind === "feedback") {
       if (v.collab !== undefined) ctx.addIssue({ code: "custom", path: ["collab"], message: "not allowed for feedback" });
       if (!v.category) ctx.addIssue({ code: "custom", path: ["category"], message: "required" });
+      if (!v.member) ctx.addIssue({ code: "custom", path: ["member"], message: "required: feedback is for signed-in members" });
       if (!v.note || v.note.length < 5) ctx.addIssue({ code: "custom", path: ["note"], message: "describe your feedback (5+ characters)" });
       return;
     }
