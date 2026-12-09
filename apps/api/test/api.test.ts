@@ -471,7 +471,7 @@ describe("submissions", () => {
     expect((await service().get("/v1/admin/submissions")).status).toBe(403);
   });
 
-  it("queues site feedback with category, page and the signed-in member", async () => {
+  it("queues site feedback from signed-in members with category and page", async () => {
     const member = await Member.create({ discordId: "fb-1", username: "fbuser", globalName: "Feedback Fan" });
     const blocked = await Member.create({ discordId: "fb-2", username: "blocked", active: false });
     const feedback = { kind: "feedback", category: "bug", note: "The search box loses focus on mobile.", path: "/ko/collabs?q=pubg", locale: "ko" };
@@ -479,19 +479,25 @@ describe("submissions", () => {
     // same open feedback is not queued twice
     expect((await visitor("10.0.0.3").post("/v1/submissions").send({ ...feedback, member: String(member._id) })).status).toBe(202);
     const anon = { kind: "feedback", category: "suggestion", note: "Please add a dark mode toggle." };
-    expect((await visitor("10.0.0.4").post("/v1/submissions").send(anon)).status).toBe(202);
-    // an inactive member is stored without the link instead of failing the feedback
-    const other = { kind: "feedback", category: "other", note: "Thanks for the site!", member: String(blocked._id) };
+    // members only: no member, a blocked member or an unknown member is refused
+    expect((await visitor("10.0.0.4").post("/v1/submissions").send(anon)).status).toBe(422);
+    const blockedRes = await visitor("10.0.0.4").post("/v1/submissions").send({ ...anon, member: String(blocked._id) });
+    expect(blockedRes.status).toBe(403);
+    expect(blockedRes.body.error.code).toBe("member_inactive");
+    expect((await visitor("10.0.0.4").post("/v1/submissions").send({ ...anon, member: "0123456789abcdef01234567" })).status).toBe(403);
+    expect(await Submission.countDocuments({ note: anon.note })).toBe(0);
+    const other = { kind: "feedback", category: "other", note: "Thanks for the site!", member: String(member._id) };
     expect((await visitor("10.0.0.4").post("/v1/submissions").send(other)).status).toBe(202);
 
     const bad = (body: Record<string, unknown>) => visitor("10.0.0.5").post("/v1/submissions").send(body);
+    const mine = { ...anon, member: String(member._id) };
     expect((await bad({ kind: "feedback", note: "missing category" })).status).toBe(422);
     expect((await bad({ kind: "feedback", category: "bug", note: "bad" })).status).toBe(422);
     expect((await bad({ kind: "feedback", category: "praise", note: "unknown category" })).status).toBe(422);
-    expect((await bad({ ...anon, path: "https://example.com/x" })).status).toBe(422);
-    expect((await bad({ ...anon, path: "//evil.example/x" })).status).toBe(422);
+    expect((await bad({ ...mine, path: "https://example.com/x" })).status).toBe(422);
+    expect((await bad({ ...mine, path: "//evil.example/x" })).status).toBe(422);
     expect((await bad({ ...anon, member: "not-an-id" })).status).toBe(422);
-    expect((await bad({ ...anon, collab: "some-collab" })).status).toBe(422);
+    expect((await bad({ ...mine, collab: "some-collab" })).status).toBe(422);
     expect((await bad({ url: "https://example.com/news/x", category: "bug" })).status).toBe(422); // category only for feedback
 
     const list = await as(editor).get("/v1/admin/submissions?kind=feedback&status=new");
@@ -506,9 +512,8 @@ describe("submissions", () => {
       collab: null,
       member: { id: String(member._id), name: "Feedback Fan" },
     });
-    expect(rows.find((r) => r.note === anon.note)).toMatchObject({ category: "suggestion", path: null, member: null });
-    expect(rows.find((r) => r.note === other.note)).toMatchObject({ category: "other", member: null });
-    expect(list.body.meta.counts).toMatchObject({ feedback: 3 });
+    expect(rows.find((r) => r.note === other.note)).toMatchObject({ category: "other", path: null, member: { id: String(member._id) } });
+    expect(list.body.meta.counts).toMatchObject({ feedback: 2 });
     expect(Object.keys(list.body.meta.counts).sort()).toEqual(["correction", "feedback", "tip"]);
 
     const bugs = await as(editor).get("/v1/admin/submissions?kind=feedback&category=bug");
@@ -523,5 +528,6 @@ describe("submissions", () => {
     expect((await as(admin).delete(`/v1/admin/members/${member._id}`)).status).toBe(204);
     const saved = await Submission.findOne({ note: feedback.note }).lean();
     expect(saved).toMatchObject({ kind: "feedback", memberId: null });
+    expect(await Submission.countDocuments({ kind: "feedback", memberId: member._id })).toBe(0);
   });
 });
