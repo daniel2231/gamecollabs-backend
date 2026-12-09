@@ -7,6 +7,7 @@ import { HttpError, conflict, notFound, parse } from "../lib/errors.js";
 import { Collab } from "../models/collab.js";
 import { Company, Property } from "../models/entities.js";
 import { Bookmark, Follow, Member } from "../models/member.js";
+import { Submission } from "../models/support.js";
 import { findBySlug } from "../services/entities.js";
 import { collabCard, pick, publicImage } from "../services/serialize.js";
 import { taxonomy } from "../services/taxonomy.js";
@@ -56,7 +57,12 @@ meRouter.get("/", async (req, res) => {
 /** Deletes the account and everything stored for it. */
 meRouter.delete("/", async (req, res) => {
   const id = memberId(req);
-  await Promise.all([Bookmark.deleteMany({ memberId: id }), Follow.deleteMany({ memberId: id })]);
+  await Promise.all([
+    Bookmark.deleteMany({ memberId: id }),
+    Follow.deleteMany({ memberId: id }),
+    // Feedback stays for the team, without the link to the deleted account.
+    Submission.updateMany({ memberId: id }, { $set: { memberId: null } }),
+  ]);
   await Member.deleteOne({ _id: id });
   res.status(204).end();
 });

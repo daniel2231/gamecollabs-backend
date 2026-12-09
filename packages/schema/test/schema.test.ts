@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CollabInput, CollabListQuery, CompanyInput, IngestCandidate, PeriodInput, PropertyInput, TransitionInput } from "../src/index.js";
+import { CollabInput, CollabListQuery, CompanyInput, IngestCandidate, PeriodInput, PropertyInput, SubmissionInput, TransitionInput } from "../src/index.js";
 
 describe("shared schemas", () => {
   it("parses list queries from comma lists and repeated params", () => {
@@ -83,5 +83,25 @@ describe("patch schemas", () => {
     expect(PropertyPatch.parse({ slug: "x" })).toEqual({ slug: "x" });
     expect(CompanyPatch.parse({ country: "JP" })).toEqual({ country: "JP" });
     expect(CollabPatch.safeParse({ period: { start: "soon" } }).success).toBe(false);
+  });
+});
+
+describe("SubmissionInput feedback", () => {
+  const base = { kind: "feedback", category: "bug", note: "Filters reset after paging." } as const;
+  it("accepts feedback with an optional site path and member id", () => {
+    expect(SubmissionInput.safeParse(base).success).toBe(true);
+    expect(SubmissionInput.safeParse({ ...base, path: "/en/collabs/foo?x=1", member: "0123456789abcdef01234567" }).success).toBe(true);
+  });
+  it("requires category and a 5+ character note, and rejects non-site paths and collab", () => {
+    const issues = (v: Record<string, unknown>) => SubmissionInput.safeParse(v).error?.issues.map((i) => i.path.join("."));
+    expect(issues({ kind: "feedback", note: "hi" })).toEqual(expect.arrayContaining(["category", "note"]));
+    expect(issues({ ...base, path: "https://example.com/" })).toEqual(["path"]);
+    expect(issues({ ...base, path: "//example.com/" })).toEqual(["path"]);
+    expect(issues({ ...base, path: "/a b" })).toEqual(["path"]);
+    expect(issues({ ...base, collab: "some-collab" })).toEqual(["collab"]);
+  });
+  it("keeps feedback-only fields off tips and corrections", () => {
+    const issues = SubmissionInput.safeParse({ url: "https://example.com/n", category: "bug", path: "/ko" }).error?.issues.map((i) => i.path.join("."));
+    expect(issues).toEqual(["category", "path"]);
   });
 });

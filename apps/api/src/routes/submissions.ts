@@ -8,6 +8,7 @@ import { requireScope } from "../auth/principal.js";
 import { HttpError, notFound, parse } from "../lib/errors.js";
 import { normalizeUrl } from "../lib/url.js";
 import { Collab } from "../models/collab.js";
+import { Member } from "../models/member.js";
 import { Submission } from "../models/support.js";
 
 export const submissionsRouter: Router = Router();
@@ -51,8 +52,22 @@ submissionsRouter.post(
       if (!collab) throw notFound("collab");
       collabId = collab._id;
     }
+    // The Next.js server sets member from its session. A member that was blocked or deleted
+    // in the meantime does not fail the feedback; it is stored without the link.
+    let memberId: Types.ObjectId | null = null;
+    if (input.kind === "feedback" && input.member) {
+      const member = await Member.findOne({ _id: input.member, active: true }, { _id: 1 }).lean();
+      memberId = member?._id ?? null;
+    }
+    const path = input.kind === "feedback" ? (input.path ?? null) : null;
+    const category = input.kind === "feedback" ? (input.category ?? null) : null;
     // A repeated report that is still open is accepted silently instead of queued twice.
-    const duplicateOf: Record<string, unknown> = input.kind === "tip" ? { kind: "tip", url } : { kind: "correction", collabId, note };
+    const duplicateOf: Record<string, unknown> =
+      input.kind === "tip"
+        ? { kind: "tip", url }
+        : input.kind === "correction"
+          ? { kind: "correction", collabId, note }
+          : { kind: "feedback", category, note, path, memberId };
     const existing = await Submission.findOne({ ...duplicateOf, status: "new" }, { _id: 1 }).lean();
     if (!existing) {
       await Submission.create({
@@ -60,6 +75,9 @@ submissionsRouter.post(
         url,
         note,
         collabId,
+        category,
+        path,
+        memberId,
         locale: input.locale ?? null,
         ipHash: createHash("sha256").update(`${ip}:${config().ADMIN_JWT_SECRET}`).digest("hex").slice(0, 32),
       });

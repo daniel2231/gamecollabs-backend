@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
 import { Collab } from "../src/models/collab.js";
 import { Property } from "../src/models/entities.js";
+import { Member } from "../src/models/member.js";
 import { Revision, Submission } from "../src/models/support.js";
 import { purgeIpHashes } from "../src/jobs/tasks.js";
 import { SERVICE_TOKEN, adminJwt, apiToken, app, as, draftBody, seedEntities, setupDb, teardownDb } from "./helpers.js";
@@ -468,5 +469,59 @@ describe("submissions", () => {
     expect(done.status).toBe(200);
     expect(done.body.data).toMatchObject({ id: row.id, status: "accepted", collab: { slug: collab.slug } });
     expect((await service().get("/v1/admin/submissions")).status).toBe(403);
+  });
+
+  it("queues site feedback with category, page and the signed-in member", async () => {
+    const member = await Member.create({ discordId: "fb-1", username: "fbuser", globalName: "Feedback Fan" });
+    const blocked = await Member.create({ discordId: "fb-2", username: "blocked", active: false });
+    const feedback = { kind: "feedback", category: "bug", note: "The search box loses focus on mobile.", path: "/ko/collabs?q=pubg", locale: "ko" };
+    expect((await visitor("10.0.0.3").post("/v1/submissions").send({ ...feedback, member: String(member._id) })).status).toBe(202);
+    // same open feedback is not queued twice
+    expect((await visitor("10.0.0.3").post("/v1/submissions").send({ ...feedback, member: String(member._id) })).status).toBe(202);
+    const anon = { kind: "feedback", category: "suggestion", note: "Please add a dark mode toggle." };
+    expect((await visitor("10.0.0.4").post("/v1/submissions").send(anon)).status).toBe(202);
+    // an inactive member is stored without the link instead of failing the feedback
+    const other = { kind: "feedback", category: "other", note: "Thanks for the site!", member: String(blocked._id) };
+    expect((await visitor("10.0.0.4").post("/v1/submissions").send(other)).status).toBe(202);
+
+    const bad = (body: Record<string, unknown>) => visitor("10.0.0.5").post("/v1/submissions").send(body);
+    expect((await bad({ kind: "feedback", note: "missing category" })).status).toBe(422);
+    expect((await bad({ kind: "feedback", category: "bug", note: "bad" })).status).toBe(422);
+    expect((await bad({ kind: "feedback", category: "praise", note: "unknown category" })).status).toBe(422);
+    expect((await bad({ ...anon, path: "https://example.com/x" })).status).toBe(422);
+    expect((await bad({ ...anon, path: "//evil.example/x" })).status).toBe(422);
+    expect((await bad({ ...anon, member: "not-an-id" })).status).toBe(422);
+    expect((await bad({ ...anon, collab: "some-collab" })).status).toBe(422);
+    expect((await bad({ url: "https://example.com/news/x", category: "bug" })).status).toBe(422); // category only for feedback
+
+    const list = await as(editor).get("/v1/admin/submissions?kind=feedback&status=new");
+    expect(list.status).toBe(200);
+    const rows = list.body.data as { note: string; category: string; path: string | null; member: { id: string; name: string } | null }[];
+    expect(rows.filter((r) => r.note === feedback.note)).toHaveLength(1);
+    expect(rows.find((r) => r.note === feedback.note)).toMatchObject({
+      kind: "feedback",
+      category: "bug",
+      path: "/ko/collabs?q=pubg",
+      locale: "ko",
+      collab: null,
+      member: { id: String(member._id), name: "Feedback Fan" },
+    });
+    expect(rows.find((r) => r.note === anon.note)).toMatchObject({ category: "suggestion", path: null, member: null });
+    expect(rows.find((r) => r.note === other.note)).toMatchObject({ category: "other", member: null });
+    expect(list.body.meta.counts).toMatchObject({ feedback: 3 });
+    expect(Object.keys(list.body.meta.counts).sort()).toEqual(["correction", "feedback", "tip"]);
+
+    const bugs = await as(editor).get("/v1/admin/submissions?kind=feedback&category=bug");
+    expect(bugs.body.data.map((r: { category: string }) => r.category)).toEqual(["bug"]);
+    expect((await as(editor).get("/v1/admin/submissions?category=praise")).status).toBe(422);
+
+    // tips and corrections carry the feedback fields as null
+    const tips = await as(editor).get("/v1/admin/submissions?kind=tip");
+    expect(tips.body.data[0]).toMatchObject({ category: null, path: null, member: null });
+
+    // deleting the member keeps the feedback but drops the link
+    expect((await as(admin).delete(`/v1/admin/members/${member._id}`)).status).toBe(204);
+    const saved = await Submission.findOne({ note: feedback.note }).lean();
+    expect(saved).toMatchObject({ kind: "feedback", memberId: null });
   });
 });

@@ -6,6 +6,7 @@ import { afterCursor, decodeCursor, encodeCursor } from "../lib/cursor.js";
 import { notFound, parse } from "../lib/errors.js";
 import { escapeRegex } from "../lib/text.js";
 import { Bookmark, Follow, Member } from "../models/member.js";
+import { Submission } from "../models/support.js";
 import { memberStats } from "../services/members.js";
 
 /** `/v1/admin/members`: Discord members. Listing and changing them needs `members:manage` (admin only). */
@@ -86,7 +87,12 @@ adminMembersRouter.patch("/:id", requireScope("members:manage"), async (req, res
 adminMembersRouter.delete("/:id", requireScope("members:manage"), async (req, res) => {
   const id = memberId(req);
   if (!(await Member.exists({ _id: id }))) throw notFound("member");
-  await Promise.all([Bookmark.deleteMany({ memberId: id }), Follow.deleteMany({ memberId: id })]);
+  await Promise.all([
+    Bookmark.deleteMany({ memberId: id }),
+    Follow.deleteMany({ memberId: id }),
+    // Feedback stays for the team, without the link to the deleted account.
+    Submission.updateMany({ memberId: id }, { $set: { memberId: null } }),
+  ]);
   await Member.deleteOne({ _id: id });
   res.status(204).end();
 });

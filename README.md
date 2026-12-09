@@ -58,7 +58,7 @@ pnpm test        # 통합 테스트는 위 레플리카 셋을 사용 (TEST_MONG
 | GET | `/v1/stats` | 전체 건수, 진행 상태별 건수(`byPhase`), 시작 월별 건수(`monthly`), 시작일 없는 건수(`undated`, 월별·연도별에서 빠짐), 분류별 분포(파트너 분류는 콜라보당 한 번), 게임·파트너 IP 순위(`topHosts`, `topPartners`), 회사 역할별 순위(`topCompanies.<role>`, 각 10개). `/v1/collabs`의 분류·기간 필터에 더해 `year`(그해 시작한 콜라보만)를 받는다. `years`는 `year`와 상관없이 시작 연도별 건수 |
 | GET | `/v1/sitemap` | 발행된 콜라보 slug·updatedAt과 그 콜라보에 나오는 작품·회사 slug·updatedAt (작품·회사는 자기 수정 시각과 발행된 콜라보 중 가장 최근 수정 시각 중 늦은 쪽) |
 | GET | `/v1/changelog` | 공개된 변경 내역(최신순: `date` 내림차순, 같은 날이면 나중에 만든 것 먼저). `locale`, `limit`(≤200, 기본 100). 항목은 `{ id, version, date, body }`이고 `body`는 요청 언어의 마크다운 |
-| POST | `/v1/submissions` | 제보 (honeypot, IP당 시간당 10건, `TURNSTILE_SECRET` 설정 시 Turnstile 검증). `kind: "tip"`(기본, 새 콜라보: `url` 필수, `note` 선택) 또는 `kind: "correction"`(발행된 콜라보의 오류: `collab` slug와 5자 이상 `note` 필수, 근거 `url` 선택, 없는 콜라보면 404). 아직 열린 같은 제보(같은 URL의 tip, 같은 콜라보·내용의 correction)는 다시 쌓지 않고 202 |
+| POST | `/v1/submissions` | 제보 (honeypot, IP당 시간당 10건, `TURNSTILE_SECRET` 설정 시 Turnstile 검증). `kind: "tip"`(기본, 새 콜라보: `url` 필수, `note` 선택) 또는 `kind: "correction"`(발행된 콜라보의 오류: `collab` slug와 5자 이상 `note` 필수, 근거 `url` 선택, 없는 콜라보면 404) 또는 `kind: "feedback"`(사이트 피드백: 5자 이상 `note`와 `category: "bug"\|"suggestion"\|"other"` 필수, 보던 페이지 `path`("/"로 시작, 500자 이하)·`url` 선택, `collab` 불가. 로그인한 회원이면 Next.js 서버가 세션에서 `member` id를 넣고, 활성 회원이 아니면 연결 없이 저장). 아직 열린 같은 제보(같은 URL의 tip, 같은 콜라보·내용의 correction, 같은 분류·내용·페이지·회원의 feedback)는 다시 쌓지 않고 202 |
 | POST | `/v1/members/discord` | (서비스 토큰) Discord 로그인 직후 회원을 만들거나 프로필(`username`, `globalName`, `avatar` 해시)을 갱신. 처음이면 201, 이미 있으면 200, 비활성 회원이면 403 `member_disabled`. 회원은 `discordId`로만 식별 |
 | GET | `/v1/me` | (회원) 프로필, `bookmarkCount`(발행 상태인 콜라보만), `followCount` |
 | DELETE | `/v1/me` | (회원) 계정과 북마크·팔로우 삭제, 204 |
@@ -85,7 +85,7 @@ pnpm test        # 통합 테스트는 위 레플리카 셋을 사용 (TEST_MONG
 | GET/POST/PATCH | `/v1/admin/taxonomies` | 분류값 관리 (추가·수정은 관리자만) |
 | GET/POST/PATCH/DELETE | `/v1/admin/changelog[/:id]` | 변경 내역 관리 (관리자만, `changelog:write`). 목록은 비공개 항목 포함 최신순. 본문 `{ version, date: "YYYY-MM-DD", body: { ko, en }, published }`. `version`은 영문·숫자·`.`·`-`·`+`(40자 이하, 중복이면 409 `duplicate_key`), `body`는 마크다운으로 두 언어 모두 필수(각 1만 자 이하), `published`는 기본 `false`. PATCH는 보낸 필드만 바꾸고, DELETE는 204 |
 | GET | `/v1/admin/ingest-runs` | 수집 실행 기록 |
-| GET/PATCH | `/v1/admin/submissions[/:id]` | 제보 큐(`?status=new\|accepted\|dismissed&kind=tip\|correction&limit=`, 최신순, `meta.counts` 종류별 미처리 건수). 항목은 `{ id, kind, status, url, note, locale, collab: { id, slug, status, title: { ko, en } } \| null, createdAt, updatedAt }`. `PATCH { status, collabId? }`로 처리(tip에서 만든 콜라보를 `collabId`로 연결) |
+| GET/PATCH | `/v1/admin/submissions[/:id]` | 제보 큐(`?status=new\|accepted\|dismissed&kind=tip\|correction\|feedback&category=bug\|suggestion\|other&limit=`, 최신순, `meta.counts` 종류별 미처리 건수). 항목은 `{ id, kind, status, url, note, locale, collab: { id, slug, status, title: { ko, en } } \| null, category, path, member: { id, name } \| null, createdAt, updatedAt }` (`category`·`path`·`member`는 feedback만, 회원을 삭제하면 `member`는 null). `PATCH { status, collabId? }`로 처리(tip에서 만든 콜라보를 `collabId`로 연결) |
 | POST | `/v1/ingest/:channel` | 수집 채널. `candidates`: 후보 최대 20건 → 건별 `created`/`duplicate`/`rejected` |
 | GET | `/v1/ingest/lookup/entities`, `/v1/ingest/lookup/collabs` | 수집기용 최소 정보 조회 |
 
