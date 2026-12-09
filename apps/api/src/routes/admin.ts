@@ -19,6 +19,7 @@ import {
   ObjectIdString,
   PropertyInput,
   PropertyPatch,
+  FEEDBACK_CATEGORIES,
   SUBMISSION_KINDS,
   SUBMISSION_STATUSES,
   TaxonomyTermInput,
@@ -28,6 +29,7 @@ import {
 import { principal, requireScope } from "../auth/principal.js";
 import { HttpError, badRequest, notFound, parse } from "../lib/errors.js";
 import { Collab } from "../models/collab.js";
+import { Member } from "../models/member.js";
 import { IngestRun, Submission } from "../models/support.js";
 import {
   createDraft,
@@ -280,6 +282,7 @@ adminRouter.get("/ingest-runs", requireScope("ops:read"), async (req, res) => {
 const SubmissionListQuery = PageQuery.extend({
   status: z.enum(SUBMISSION_STATUSES).optional(),
   kind: z.enum(SUBMISSION_KINDS).optional(),
+  category: z.enum(FEEDBACK_CATEGORIES).optional(),
 });
 
 type SubmissionDoc = {
@@ -290,15 +293,26 @@ type SubmissionDoc = {
   note?: string | null;
   locale?: string | null;
   collabId?: Types.ObjectId | null;
+  category?: string | null;
+  path?: string | null;
+  memberId?: Types.ObjectId | null;
   createdAt: Date;
   updatedAt: Date;
 };
 
-/** Submissions with the linked collab (correction target, or the collab made from a tip) resolved for the queue. */
+/**
+ * Submissions with the linked collab (correction target, or the collab made from a tip)
+ * and the member who sent a feedback resolved for the queue.
+ */
 async function serializeSubmissions(docs: SubmissionDoc[]) {
   const ids = [...new Set(docs.flatMap((d) => (d.collabId ? [String(d.collabId)] : [])))];
-  const collabs = ids.length ? await Collab.find({ _id: { $in: ids } }, { slug: 1, status: 1, i18n: 1 }).lean() : [];
+  const memberIds = [...new Set(docs.flatMap((d) => (d.memberId ? [String(d.memberId)] : [])))];
+  const [collabs, members] = await Promise.all([
+    ids.length ? Collab.find({ _id: { $in: ids } }, { slug: 1, status: 1, i18n: 1 }).lean() : [],
+    memberIds.length ? Member.find({ _id: { $in: memberIds } }, { username: 1, globalName: 1 }).lean() : [],
+  ]);
   const byId = new Map(collabs.map((c) => [String(c._id), c]));
+  const memberById = new Map(members.map((m) => [String(m._id), { id: String(m._id), name: m.globalName || m.username }]));
   return docs.map((d) => {
     const c = d.collabId ? byId.get(String(d.collabId)) : undefined;
     return {
@@ -309,6 +323,9 @@ async function serializeSubmissions(docs: SubmissionDoc[]) {
       note: d.note ?? null,
       locale: d.locale ?? null,
       collab: c ? { id: String(c._id), slug: c.slug, status: c.status, title: { ko: c.i18n?.ko?.title ?? "", en: c.i18n?.en?.title ?? "" } } : null,
+      category: d.category ?? null,
+      path: d.path ?? null,
+      member: (d.memberId && memberById.get(String(d.memberId))) || null,
       createdAt: d.createdAt,
       updatedAt: d.updatedAt,
     };
@@ -316,9 +333,9 @@ async function serializeSubmissions(docs: SubmissionDoc[]) {
 }
 
 adminRouter.get("/submissions", requireScope("ops:read"), async (req, res) => {
-  const { limit, status, kind } = parse(SubmissionListQuery, req.query);
+  const { limit, status, kind, category } = parse(SubmissionListQuery, req.query);
   const [docs, open] = await Promise.all([
-    Submission.find({ ...(status ? { status } : {}), ...(kind ? { kind } : {}) }).sort({ createdAt: -1 }).limit(limit).lean<SubmissionDoc[]>(),
+    Submission.find({ ...(status ? { status } : {}), ...(kind ? { kind } : {}), ...(category ? { category } : {}) }).sort({ createdAt: -1 }).limit(limit).lean<SubmissionDoc[]>(),
     // Open reports per kind; documents from before `kind` existed are tips.
     Submission.aggregate<{ _id: string; n: number }>([{ $match: { status: "new" } }, { $group: { _id: { $ifNull: ["$kind", "tip"] }, n: { $sum: 1 } } }]),
   ]);

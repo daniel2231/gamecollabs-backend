@@ -1,4 +1,5 @@
 import { Schema, model, type HydratedDocument, type InferSchemaType } from "mongoose";
+import { FEEDBACK_CATEGORIES, SUBMISSION_KINDS, SUBMISSION_STATUSES } from "@gamecollabs/schema";
 
 export const ROLES = ["admin", "editor", "agent", "ingest"] as const;
 export type Role = (typeof ROLES)[number];
@@ -39,21 +40,30 @@ export const Revision = model("Revision", revisionSchema);
 
 const submissionSchema = new Schema(
   {
-    /** tip: a collab we do not list yet. correction: an error on a published collab (collabId is that collab). */
-    kind: { type: String, enum: ["tip", "correction"], default: "tip" },
+    /**
+     * tip: a collab we do not list yet. correction: an error on a published collab (collabId is that collab).
+     * feedback: about the site itself (category, path and memberId apply only to feedback).
+     */
+    kind: { type: String, enum: SUBMISSION_KINDS, default: "tip" },
     /** Required for tips; optional source link for corrections. */
     url: { type: String, default: null },
     note: { type: String, default: null },
     locale: { type: String, default: null },
     /** sha256(ip + secret) so abuse can be traced without storing the address. Cleared after 90 days (job purge-ip-hashes). */
     ipHash: { type: String, default: null },
-    status: { type: String, enum: ["new", "accepted", "dismissed"], default: "new" },
+    status: { type: String, enum: SUBMISSION_STATUSES, default: "new" },
     collabId: { type: Schema.Types.ObjectId, ref: "Collab", default: null },
+    category: { type: String, enum: [...FEEDBACK_CATEGORIES, null], default: null },
+    /** Page on this site the visitor was on ("/ko/collabs/foo"). */
+    path: { type: String, default: null },
+    /** Signed-in member who sent the feedback. Cleared when the member is deleted. */
+    memberId: { type: Schema.Types.ObjectId, ref: "Member", default: null },
   },
   { timestamps: true, collection: "submissions" },
 );
 submissionSchema.index({ status: 1, createdAt: -1 });
 submissionSchema.index({ kind: 1, status: 1, createdAt: -1 });
+submissionSchema.index({ memberId: 1 }, { partialFilterExpression: { memberId: { $type: "objectId" } } });
 export const Submission = model("Submission", submissionSchema);
 
 const ingestRunSchema = new Schema(

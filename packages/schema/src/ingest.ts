@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { HttpUrl, IsoDateOrMonth, Slug } from "./common.js";
+import { HttpUrl, IsoDateOrMonth, ObjectIdString, Slug } from "./common.js";
 import { CompanyRole, SourceType, VenueInput } from "./collab.js";
 
 export const MAX_CANDIDATES_PER_CALL = 20;
@@ -105,13 +105,24 @@ export type IngestResponse = {
   summary: { created: number; duplicate: number; rejected: number };
 };
 
-export const SUBMISSION_KINDS = ["tip", "correction"] as const;
+export const SUBMISSION_KINDS = ["tip", "correction", "feedback"] as const;
 export const SUBMISSION_STATUSES = ["new", "accepted", "dismissed"] as const;
+/** What a site feedback is about (kind feedback only). */
+export const FEEDBACK_CATEGORIES = ["bug", "suggestion", "other"] as const;
+
+/** A path on this site ("/ko/collabs/foo?x=1"), never a full URL. */
+export const SitePath = z
+  .string()
+  .trim()
+  .max(500)
+  .regex(/^\/(?!\/)[^\s]*$/, "site path starting with /");
 
 /**
  * Visitor report relayed by the Next.js server.
  * tip: a collab we do not list yet (url required).
  * correction: something wrong on a published collab (collab slug and note required, url optional).
+ * feedback: about the site itself (note and category required; path = page the visitor was on;
+ *   member = the signed-in member, set by the Next.js server from its session, never from form input).
  */
 export const SubmissionInput = z
   .object({
@@ -119,14 +130,28 @@ export const SubmissionInput = z
     url: HttpUrl.optional(),
     collab: Slug.optional(),
     note: z.string().trim().max(1000).optional(),
+    category: z.enum(FEEDBACK_CATEGORIES).optional(),
+    path: SitePath.optional(),
+    member: ObjectIdString.optional(),
     locale: z.enum(["ko", "en"]).optional(),
     /** Honeypot: must be empty. */
     website: z.string().max(0, "spam").optional(),
     turnstileToken: z.string().max(4096).optional(),
   })
   .superRefine((v, ctx) => {
+    if (v.kind !== "feedback") {
+      for (const key of ["category", "path", "member"] as const) {
+        if (v[key] !== undefined) ctx.addIssue({ code: "custom", path: [key], message: "only for feedback" });
+      }
+    }
     if (v.kind === "tip") {
       if (!v.url) ctx.addIssue({ code: "custom", path: ["url"], message: "required" });
+      return;
+    }
+    if (v.kind === "feedback") {
+      if (v.collab !== undefined) ctx.addIssue({ code: "custom", path: ["collab"], message: "not allowed for feedback" });
+      if (!v.category) ctx.addIssue({ code: "custom", path: ["category"], message: "required" });
+      if (!v.note || v.note.length < 5) ctx.addIssue({ code: "custom", path: ["note"], message: "describe your feedback (5+ characters)" });
       return;
     }
     if (!v.collab) ctx.addIssue({ code: "custom", path: ["collab"], message: "required" });
