@@ -6,7 +6,7 @@ import { Property } from "../models/entities.js";
 import { HttpError } from "../lib/errors.js";
 import { revalidate } from "../lib/outbound.js";
 import { safeFetch } from "../lib/safeFetch.js";
-import { deleteObjects, listObjects, mediaUrl, putObject, storageEnabled } from "../lib/storage.js";
+import { deleteObjects, getObject, listObjects, mediaUrl, putObject, storageEnabled } from "../lib/storage.js";
 import { logger } from "../logger.js";
 import { tagsFor } from "./collabs.js";
 
@@ -86,7 +86,69 @@ export async function storeUpload(buf: Buffer): Promise<{ storageKey: string; ur
   }
   const storageKey = `${UPLOAD_PREFIX}${createHash("sha256").update(out.data).digest("hex")}.webp`;
   await putObject(storageKey, out.data, "image/webp");
+  await putVariants(storageKey, out.data, out.info.width);
   return { storageKey, url: mediaUrl(storageKey), width: out.info.width, height: out.info.height };
+}
+
+/* ----------------------------------------------------------------- variants */
+
+/**
+ * Narrower copies of every upload, made once here so the frontend can serve a srcset straight from
+ * object storage instead of paying for on-the-fly resizing (Vercel Image Optimization).
+ * The full-size upload (long edge ≤ 1600px) is the widest candidate. Keep in sync with the frontend's
+ * `MEDIA_VARIANT_WIDTHS`.
+ */
+export const VARIANT_WIDTHS = [384, 768] as const;
+const VARIANT_RE = /\.w\d+\.webp$/;
+
+/** `covers/<hash>.webp` → `covers/<hash>.w384.webp` */
+export function variantKey(storageKey: string, width: number): string {
+  return storageKey.replace(/\.webp$/, `.w${width}.webp`);
+}
+
+/** The upload a variant was made from, or null when `key` is not a variant. */
+export function variantBase(key: string): string | null {
+  return VARIANT_RE.test(key) ? key.replace(VARIANT_RE, ".webp") : null;
+}
+
+/** Writes the variants narrower than the image; returns the widths written. */
+async function putVariants(storageKey: string, data: Buffer, width: number, only?: (w: number) => boolean): Promise<number[]> {
+  const done: number[] = [];
+  for (const w of VARIANT_WIDTHS) {
+    if (w >= width || (only && !only(w))) continue;
+    const buf = await sharp(data, { limitInputPixels: MAX_INPUT_PIXELS }).resize({ width: w }).webp({ quality: 80 }).toBuffer();
+    await putObject(variantKey(storageKey, w), buf, "image/webp");
+    done.push(w);
+  }
+  return done;
+}
+
+/**
+ * Backfill: makes the missing variants of uploads stored before variants existed.
+ * Safe to run again; uploads that already have every variant are skipped.
+ */
+export async function backfillVariants(): Promise<{ uploads: number; created: number; failed: number }> {
+  if (!storageEnabled()) throw new Error("object storage is not configured");
+  const keys = new Set((await listObjects(UPLOAD_PREFIX)).map((o) => o.key));
+  let uploads = 0;
+  let created = 0;
+  let failed = 0;
+  for (const key of keys) {
+    if (!key.endsWith(".webp") || variantBase(key)) continue;
+    uploads++;
+    const missing = (w: number) => !keys.has(variantKey(key, w));
+    if (!VARIANT_WIDTHS.some(missing)) continue;
+    try {
+      const data = await getObject(key);
+      const { width } = await sharp(data).metadata();
+      created += (await putVariants(key, data, width ?? 0, missing)).length;
+    } catch (err) {
+      failed++;
+      logger.warn({ key, err: err instanceof Error ? err.message : String(err) }, "variant backfill failed");
+    }
+  }
+  logger.info({ uploads, created, failed }, "media-variants");
+  return { uploads, created, failed };
 }
 
 /**
@@ -100,7 +162,7 @@ export async function cleanupUploads(graceDays = 7, now = new Date()) {
   const used = new Set(keys.filter((k): k is string => typeof k === "string"));
   const cutoff = now.getTime() - graceDays * 86_400_000;
   const orphans = (await listObjects(UPLOAD_PREFIX))
-    .filter((o) => !used.has(o.key) && o.lastModified && o.lastModified.getTime() < cutoff)
+    .filter((o) => !used.has(variantBase(o.key) ?? o.key) && o.lastModified && o.lastModified.getTime() < cutoff)
     .map((o) => o.key);
   if (orphans.length) await deleteObjects(orphans);
   logger.info({ deleted: orphans.length }, "cleanup-uploads");

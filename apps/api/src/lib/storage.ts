@@ -1,4 +1,4 @@
-import { DeleteObjectsCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectsCommand, GetObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { config } from "../config.js";
 
 let client: S3Client | null = null;
@@ -30,6 +30,12 @@ export async function putObject(key: string, body: Buffer, contentType: string):
       CacheControl: "public, max-age=31536000, immutable",
     }),
   );
+}
+
+export async function getObject(key: string): Promise<Buffer> {
+  const res = await s3().send(new GetObjectCommand({ Bucket: config().S3_BUCKET, Key: key }));
+  if (!res.Body) throw new Error(`empty object ${key}`);
+  return Buffer.from(await res.Body.transformToByteArray());
 }
 
 /** Every object under `prefix` with its upload time. */
