@@ -1,7 +1,9 @@
 import express, { type Express } from "express";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { mcpAuthRouter, getOAuthProtectedResourceMetadataUrl } from "@modelcontextprotocol/sdk/server/auth/router.js";
-import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
+import { getOAuthProtectedResourceMetadataUrl, requireBearerAuth } from "@modelcontextprotocol/express";
+import { toNodeHandler } from "@modelcontextprotocol/node";
+import { createMcpHandler } from "@modelcontextprotocol/server";
+// The authorization server half (/authorize, /token, /register) is not part of SDK v2; this is its frozen v1 copy.
+import { mcpAuthRouter } from "@modelcontextprotocol/server-legacy/auth";
 import type { Config } from "./config.js";
 import { ApiClient } from "./apiClient.js";
 import { createMcpServer } from "./tools.js";
@@ -40,24 +42,14 @@ export function createApp(cfg: Config, deps: { api?: ApiClient; githubLogin?: Gi
     resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(mcpUrl),
   });
 
-  // Stateless Streamable HTTP: a new server + transport per request.
-  const handle =
-    (admin: boolean): express.RequestHandler =>
-    async (req, res) => {
-      const server = createMcpServer(api, { admin });
-      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-      res.on("close", () => {
-        void transport.close();
-        void server.close();
-      });
-      try {
-        await server.connect(transport);
-        await transport.handleRequest(req, res, req.body);
-      } catch (err) {
-        logger.error({ err }, "mcp request failed");
-        if (!res.headersSent) res.status(500).json({ jsonrpc: "2.0", error: { code: -32603, message: "internal error" }, id: null });
-      }
-    };
+  // Stateless Streamable HTTP: the handler builds a fresh server per request and serves both
+  // 2026-07-28 clients and 2025-era clients (stateless legacy fallback) from the same factory.
+  const onerror = (err: Error) => logger.error({ err }, "mcp request failed");
+  const handle = (admin: boolean) => {
+    const node = toNodeHandler(createMcpHandler(() => createMcpServer(api, { admin }), { responseMode: "json", onerror }), { onerror });
+    const handler: express.RequestHandler = (req, res) => void node(req, res, req.body);
+    return handler;
+  };
   const methodNotAllowed: express.RequestHandler = (_req, res) => {
     res.status(405).set("allow", "POST").json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed" }, id: null });
   };

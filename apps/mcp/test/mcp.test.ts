@@ -6,6 +6,7 @@ import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import express from "express";
 import request from "supertest";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
@@ -133,8 +134,19 @@ async function token() {
   return { clientId, ...tok.body } as { clientId: string; access_token: string; refresh_token: string };
 }
 
-const rpc = (accessToken: string, body: unknown) =>
-  request(app).post("/mcp").set("authorization", `Bearer ${accessToken}`).set("accept", "application/json, text/event-stream").send(body);
+/** 2025-era (stateless) answers come as one SSE `message` event; expose its JSON-RPC payload as `body`. */
+const sseBody = (res: request.Response): request.Response => {
+  if (/text\/event-stream/.test(res.headers["content-type"] ?? "")) {
+    const data = res.text.split("\n").filter((l) => l.startsWith("data:"));
+    res.body = data.length ? JSON.parse(data.at(-1)!.slice(5)) : undefined;
+  }
+  return res;
+};
+
+const mcpPost = (path: string, accessToken: string, body: unknown) =>
+  request(app).post(path).set("authorization", `Bearer ${accessToken}`).set("accept", "application/json, text/event-stream").send(body).then(sseBody);
+
+const rpc = (accessToken: string, body: unknown) => mcpPost("/mcp", accessToken, body);
 
 describe("OAuth", () => {
   it("publishes metadata and challenges unauthenticated MCP calls", async () => {
@@ -246,12 +258,31 @@ describe("tools", () => {
     expect(res.body.result?.isError ?? res.body.error).toBeTruthy();
     expect(received.length).toBe(before);
   });
+
+  it("serves a client pinned to the 2026-07-28 protocol revision", async () => {
+    const listener = await new Promise<Server>((resolve) => {
+      const s = app.listen(0, "127.0.0.1", () => resolve(s));
+    });
+    const client = new Client({ name: "modern-test", version: "1.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
+    try {
+      const url = new URL("/mcp", `http://127.0.0.1:${(listener.address() as AddressInfo).port}`);
+      await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: { authorization: `Bearer ${accessToken}` } } }));
+      expect(client.getNegotiatedProtocolVersion()).toBe("2026-07-28");
+      const { tools } = await client.listTools();
+      expect(tools.map((t) => t.name)).toContain("submit_collab_candidates");
+      const res = await client.callTool({ name: "find_entity", arguments: { name: "Attack on Titan" } });
+      expect(res.isError).toBeFalsy();
+      expect(JSON.parse((res.content as { text: string }[])[0]!.text)).toEqual([{ type: "property", slug: "attack-on-titan", exact: true }]);
+    } finally {
+      await client.close();
+      await new Promise<void>((r) => listener.close(() => r()));
+    }
+  });
 });
 
 describe("admin endpoint", () => {
   let accessToken: string;
-  const adminRpc = (body: unknown) =>
-    request(app).post("/mcp/admin").set("authorization", `Bearer ${accessToken}`).set("accept", "application/json, text/event-stream").send(body);
+  const adminRpc = (body: unknown) => mcpPost("/mcp/admin", accessToken, body);
   const call = async (name: string, args: unknown) => {
     const res = await adminRpc({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name, arguments: args } });
     return res.body.result as { isError?: boolean; content: { text: string }[] };
