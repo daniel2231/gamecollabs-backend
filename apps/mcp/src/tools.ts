@@ -1,5 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { McpServer, type CallToolResult, type ServerContext } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
   COLLAB_STATUSES,
@@ -71,8 +70,6 @@ const flatten = (nodes: TaxonomyNode[], parent: string | null = null): { key: st
 export function dailyRunId(client: string, now = new Date()): string {
   return `${client}-${new Date(now.getTime() + 9 * 3_600_000).toISOString().slice(0, 10)}`;
 }
-
-type Ctx = { authInfo?: { extra?: Record<string, unknown>; clientId?: string } };
 
 const ADMIN_INSTRUCTIONS = `${INSTRUCTIONS}
 
@@ -155,19 +152,19 @@ export function notesSayEndUnannounced(notes: string | null | undefined): boolea
 export function createMcpServer(api: ApiClient, opts: { admin?: boolean } = {}): McpServer {
   const admin = !!opts.admin && api.hasAdmin;
   const server = new McpServer(
-    { name: admin ? "gamecollabs-admin" : "gamecollabs-ingest", version: "1.1.0" },
+    { name: admin ? "gamecollabs-admin" : "gamecollabs-ingest", version: "1.2.0" },
     { instructions: admin ? ADMIN_INSTRUCTIONS : INSTRUCTIONS },
   );
 
   /** Every tool call is logged (tool, account, duration, outcome). */
-  const logged = async (tool: string, args: unknown, ctx: Ctx, fn: () => Promise<CallToolResult>): Promise<CallToolResult> => {
+  const logged = async (tool: string, args: unknown, ctx: ServerContext, fn: () => Promise<CallToolResult>): Promise<CallToolResult> => {
     const started = Date.now();
     const result = await fn().catch(failure);
     logger.info(
       {
         tool,
-        user: ctx.authInfo?.extra?.login,
-        clientId: ctx.authInfo?.clientId,
+        user: ctx.http?.authInfo?.extra?.login,
+        clientId: ctx.http?.authInfo?.clientId,
         ms: Date.now() - started,
         error: !!result.isError,
         args: JSON.stringify(args ?? {}).slice(0, 500),
@@ -196,11 +193,11 @@ export function createMcpServer(api: ApiClient, opts: { admin?: boolean } = {}):
     {
       title: "Search existing collabs",
       description: "Finds collabs already in the tracker (drafts included) by title or game/IP name and start-date range, to avoid duplicate submissions.",
-      inputSchema: {
+      inputSchema: z.object({
         query: z.string().trim().min(1).max(200).describe("Title, game name or IP name"),
         from: IsoDate.optional().describe("Earliest start date, YYYY-MM-DD"),
         to: IsoDate.optional().describe("Latest start date, YYYY-MM-DD"),
-      },
+      }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     (args, ctx) =>
@@ -212,7 +209,7 @@ export function createMcpServer(api: ApiClient, opts: { admin?: boolean } = {}):
     {
       title: "Find a game, IP or company",
       description: "Looks up games/IPs (properties) and companies by name or alias, returning their canonical slug and names. Use the slug in submissions so names stay consistent.",
-      inputSchema: { name: z.string().trim().min(1).max(200) },
+      inputSchema: z.object({ name: z.string().trim().min(1).max(200) }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     (args, ctx) => logged("find_entity", args, ctx, async () => json(await api.lookupEntities(args.name))),
@@ -223,7 +220,7 @@ export function createMcpServer(api: ApiClient, opts: { admin?: boolean } = {}):
     {
       title: "Submit collab candidates",
       description: `Submits up to ${MAX_CANDIDATES_PER_CALL} newly found collabs. The server re-validates everything (schema, source URL reachability, taxonomy mapping, duplicates) and stores accepted ones as drafts for human review; it never publishes. Resubmitting the same source URL does not create a second draft. Omit period.start when no start date has been announced (do not guess one); when the source names a rough window ("early 2027"), give its first month as period.expectedStart; set contentTba: true when what the collab adds is not announced yet. Give game.names / partner.names / companies[].names ({ ko, en, original? }) so a game, IP or company that is not in the tracker yet is created and linked. Returns created / duplicate / rejected per candidate with reasons.`,
-      inputSchema: { candidates: z.array(IngestCandidate).min(1).max(MAX_CANDIDATES_PER_CALL) },
+      inputSchema: z.object({ candidates: z.array(IngestCandidate).min(1).max(MAX_CANDIDATES_PER_CALL) }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     (args, ctx) =>
@@ -238,7 +235,7 @@ export function createMcpServer(api: ApiClient, opts: { admin?: boolean } = {}):
       title: "List collabs due for a re-check",
       description:
         "Collabs whose dates or content were not fully announced and whose next check is due, most urgent first (published before drafts, running and soonest-starting first): reason start_tba (start date not out), month_only (only the month known), end_tba (end not announced), end_missing, end_tied (ends with another event whose date is not out yet), or content_tba (dates known, content not announced). Each row has id, rev, titles, summary, parties, current period (with expectedStart, the rough start window, when the start is not out), contentTba and source URLs; when contentTba is true, look for the content too, whatever the reason.",
-      inputSchema: { limit: z.number().int().min(1).max(50).default(20) },
+      inputSchema: z.object({ limit: z.number().int().min(1).max(50).default(20) }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     (args, ctx) => logged("list_followups", args, ctx, async () => json(await api.dueFollowUps(args.limit))),
@@ -250,7 +247,7 @@ export function createMcpServer(api: ApiClient, opts: { admin?: boolean } = {}):
       title: "Report a collab re-check",
       description:
         'Records the result of re-checking one collab from list_followups. outcome "no_change": nothing new is public (schedules the next check). outcome "updated": pass rev (from list_followups), changes.period (complete period: start, end, endKind fixed|permanent|tba|conditional; conditional needs endCondition sold_out|tied_event|other, plus endNote {ko,en} and expectedEnd when stated; without start, expectedStart when a rough window is stated; YYYY-MM-DD or YYYY-MM) and/or changes.i18n (whole ko and en title/summary) and/or changes.contentTba (false once the content is announced; send it with the i18n that describes it), and the sources stating it (added to the stored ones). Drafts are updated at once; collabs under review or published get a proposal that an admin applies or dismisses.',
-      inputSchema: { id_or_slug: z.string().trim().min(1).max(200).describe("id or slug from list_followups"), report: FollowUpReport },
+      inputSchema: z.object({ id_or_slug: z.string().trim().min(1).max(200).describe("id or slug from list_followups"), report: FollowUpReport }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
     (args, ctx) => logged("report_followup", args, ctx, async () => json(await api.reportFollowUp(args.id_or_slug, args.report))),
@@ -260,7 +257,7 @@ export function createMcpServer(api: ApiClient, opts: { admin?: boolean } = {}):
   return server;
 }
 
-type Logged = (tool: string, args: unknown, ctx: Ctx, fn: () => Promise<CallToolResult>) => Promise<CallToolResult>;
+type Logged = (tool: string, args: unknown, ctx: ServerContext, fn: () => Promise<CallToolResult>) => Promise<CallToolResult>;
 
 const IdOrSlug = z.string().trim().min(1).max(200).describe("Collab id (24 hex) or slug");
 const Kind = z.enum(["property", "company"]).describe("property = game/IP, company = company");
@@ -302,7 +299,7 @@ function registerAdminTools(server: McpServer, api: ApiClient, logged: Logged) {
       title: "List collabs (admin)",
       description:
         "Lists collabs of any status, newest change first: drafts waiting for review, published ones, etc. Returns { items, nextCursor, counts }: compact rows (id, slug, status, rev, titles, dates, parties, duplicate count), the cursor for the next page (null on the last page) and the number of collabs per status. To go through every collab, call again with cursor: nextCursor until it is null; pages follow the last change, so an edit made while paging moves that collab to the front.",
-      inputSchema: {
+      inputSchema: z.object({
         status: z.array(z.enum(COLLAB_STATUSES)).optional().describe("Default: draft and in_review"),
         origin: z.array(z.enum(ORIGIN_TYPES)).optional(),
         query: z.string().trim().max(100).optional().describe("Search in titles and names"),
@@ -323,7 +320,7 @@ function registerAdminTools(server: McpServer, api: ApiClient, logged: Logged) {
           .describe(
             'Scan every page server-side and return only the collabs that match: "end_unannounced" = endKind fixed with an end date, but the creation notes (origin.notes) say the end was not announced. Rows include the notes. cursor and limit are ignored.',
           ),
-      },
+      }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     (args, ctx) =>
@@ -370,7 +367,7 @@ function registerAdminTools(server: McpServer, api: ApiClient, logged: Logged) {
     {
       title: "Get a collab (admin)",
       description: "Full stored document of one collab (any status) with its current rev, plus duplicate candidates. Call this before update_collab or transition_collab.",
-      inputSchema: { id_or_slug: IdOrSlug },
+      inputSchema: z.object({ id_or_slug: IdOrSlug }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     (args, ctx) =>
@@ -386,7 +383,7 @@ function registerAdminTools(server: McpServer, api: ApiClient, logged: Logged) {
       title: "Update a collab (admin)",
       description:
         "Changes fields of a collab. Each top-level field in `patch` replaces the stored value (send the whole i18n object with ko and en, the whole sources/parties/companies arrays). Parties link games/IPs with { propertyId, role: host|partner }. Dates: YYYY-MM-DD or YYYY-MM; period.endKind fixed|permanent|tba|conditional (conditional: no end date, endCondition sold_out|tied_event|other required, endNote {ko,en} and expectedEnd optional; expectedStart (YYYY-MM or YYYY-MM-DD) only without start, the first month of a stated rough window). `rev` must be the current rev from get_collab (a stale rev is refused).",
-      inputSchema: { id_or_slug: IdOrSlug, rev: z.number().int().min(1), patch: CollabPatch },
+      inputSchema: z.object({ id_or_slug: IdOrSlug, rev: z.number().int().min(1), patch: CollabPatch }),
       annotations: { ...write, idempotentHint: true },
     },
     (args, ctx) => logged("update_collab", args, ctx, async () => json(row(await api.updateCollab(args.id_or_slug, args.rev, args.patch)))),
@@ -397,12 +394,12 @@ function registerAdminTools(server: McpServer, api: ApiClient, logged: Logged) {
     {
       title: "Change collab status (admin)",
       description: "submit (draft → in_review), publish (makes it public; it must be complete), reject (back to draft, reason required), archive (hide), reopen (archived → draft).",
-      inputSchema: {
+      inputSchema: z.object({
         id_or_slug: IdOrSlug,
         action: z.enum(TRANSITION_ACTIONS),
         reason: z.string().trim().max(1000).optional(),
         rev: z.number().int().min(1).optional().describe("Current rev; refused if it changed meanwhile"),
-      },
+      }),
       annotations: write,
     },
     (args, ctx) =>
@@ -416,7 +413,7 @@ function registerAdminTools(server: McpServer, api: ApiClient, logged: Logged) {
     {
       title: "Re-check queue (admin)",
       description: "view proposals: changes a re-check found for collabs under review or published, waiting for a decision. view applied: changes a re-check already made to drafts that no admin has acknowledged yet (with the values before them). view escalated: collabs with no news after many checks. view due: what list_followups returns. view queued: every collab still being re-checked, by next check date.",
-      inputSchema: { view: z.enum(FOLLOW_UP_VIEWS).default("proposals"), limit: z.number().int().min(1).max(50).default(20) },
+      inputSchema: z.object({ view: z.enum(FOLLOW_UP_VIEWS).default("proposals"), limit: z.number().int().min(1).max(50).default(20) }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     (args, ctx) => logged("followup_queue", args, ctx, async () => json(await api.followUpQueue(args.view, args.limit))),
@@ -427,7 +424,7 @@ function registerAdminTools(server: McpServer, api: ApiClient, logged: Logged) {
     {
       title: "Apply or dismiss a re-check proposal (admin)",
       description: "apply: makes the proposed period/text change and adds its sources, like update_collab (rev required, published collabs must stay complete). dismiss: drops the proposal and resumes checking.",
-      inputSchema: { id_or_slug: IdOrSlug, action: z.enum(["apply", "dismiss"]), rev: z.number().int().min(1).optional().describe("Current rev, required to apply") },
+      inputSchema: z.object({ id_or_slug: IdOrSlug, action: z.enum(["apply", "dismiss"]), rev: z.number().int().min(1).optional().describe("Current rev, required to apply") }),
       annotations: write,
     },
     (args, ctx) => logged("resolve_followup", args, ctx, async () => json(row(await api.resolveFollowUp(args.id_or_slug, args.action, args.rev)))),
@@ -438,7 +435,7 @@ function registerAdminTools(server: McpServer, api: ApiClient, logged: Logged) {
     {
       title: "Collab change history (admin)",
       description: "Revisions of a collab (who changed what, newest first). Use it to review or undo a change.",
-      inputSchema: { id_or_slug: IdOrSlug },
+      inputSchema: z.object({ id_or_slug: IdOrSlug }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     (args, ctx) => logged("collab_history", args, ctx, async () => json(await api.collabRevisions(args.id_or_slug))),
@@ -449,7 +446,7 @@ function registerAdminTools(server: McpServer, api: ApiClient, logged: Logged) {
     {
       title: "Mirror a collab cover (admin)",
       description: "Copies the collab's cover image (cover.originalUrl, set with update_collab) to the tracker's own storage so it keeps working if the source removes it.",
-      inputSchema: { id_or_slug: IdOrSlug },
+      inputSchema: z.object({ id_or_slug: IdOrSlug }),
       annotations: { ...write, idempotentHint: true },
     },
     (args, ctx) => logged("mirror_cover", args, ctx, async () => json(await api.mirrorCover(args.id_or_slug))),
@@ -461,13 +458,13 @@ function registerAdminTools(server: McpServer, api: ApiClient, logged: Logged) {
       title: "List games/IPs or companies (admin)",
       description:
         "Lists every property (game/IP) or company, most collabs first, with id, slug, names, aliases and collab count; companies also carry country, properties their kind (partner_category), officialUrl, image and home placement. `missing` keeps only entries without that field (country: companies only; official_url, image: properties only; original_name: both), e.g. to fill them in with update_entity.",
-      inputSchema: {
+      inputSchema: z.object({
         kind: Kind,
         missing: z.enum(ENTITY_GAPS).optional(),
         partner_category: z.string().regex(/^partner_category\.[a-z0-9_]+$/).optional().describe("Properties only: keep this kind, e.g. partner_category.anime"),
         offset: z.number().int().min(0).max(1000).default(0),
         limit: z.number().int().min(1).max(500).default(200),
-      },
+      }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     (args, ctx) =>
@@ -487,7 +484,7 @@ function registerAdminTools(server: McpServer, api: ApiClient, logged: Logged) {
     {
       title: "Create a game/IP or company (admin)",
       description: "Creates a property (game/IP: slug, kind = partner_category key, name {ko,en,original?}, aliases) or a company (slug, name, aliases, country). Check find_entity first to avoid duplicates.",
-      inputSchema: { kind: Kind, data: z.union([PropertyInput, CompanyInput]) },
+      inputSchema: z.object({ kind: Kind, data: z.union([PropertyInput, CompanyInput]) }),
       annotations: write,
     },
     (args, ctx) => logged("create_entity", args, ctx, async () => json(await api.createEntity(args.kind, args.data))),
@@ -499,7 +496,7 @@ function registerAdminTools(server: McpServer, api: ApiClient, logged: Logged) {
       title: "Update a game/IP or company (admin)",
       description: "Renames or edits a property or company (fields given replace stored ones). A slug change keeps the old slug as a redirect; collabs referencing it are updated.",
       // Strict, or the all-optional PropertyPatch matches a company patch first and strips `country`.
-      inputSchema: { kind: Kind, id: EntityId, patch: z.union([PropertyPatch.strict(), CompanyPatch.strict()]) },
+      inputSchema: z.object({ kind: Kind, id: EntityId, patch: z.union([PropertyPatch.strict(), CompanyPatch.strict()]) }),
       annotations: { ...write, idempotentHint: true },
     },
     (args, ctx) => logged("update_entity", args, ctx, async () => json(await api.updateEntity(args.kind, args.id, args.patch))),
@@ -510,7 +507,7 @@ function registerAdminTools(server: McpServer, api: ApiClient, logged: Logged) {
     {
       title: "Merge duplicate games/IPs or companies (admin)",
       description: "Merges `source_id` into `target_id`: collabs move to the target, the source's names become aliases and its slug redirects to the target. The source entry is deleted.",
-      inputSchema: { kind: Kind, target_id: EntityId, source_id: EntityId },
+      inputSchema: z.object({ kind: Kind, target_id: EntityId, source_id: EntityId }),
       annotations: { ...write, destructiveHint: true },
     },
     (args, ctx) => logged("merge_entities", args, ctx, async () => json(await api.mergeEntities(args.kind, args.target_id, args.source_id))),

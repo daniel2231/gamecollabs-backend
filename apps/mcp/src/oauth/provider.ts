@@ -1,10 +1,8 @@
 import { randomBytes } from "node:crypto";
 import type { Request, Response } from "express";
 import { SignJWT, jwtVerify } from "jose";
-import type { AuthorizationParams, OAuthServerProvider } from "@modelcontextprotocol/sdk/server/auth/provider.js";
-import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
-import { InvalidGrantError, InvalidTokenError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
-import type { OAuthClientInformationFull, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
+import { OAuthError, OAuthErrorCode, type AuthInfo, type OAuthClientInformationFull, type OAuthTokens } from "@modelcontextprotocol/server";
+import { InvalidGrantError, type AuthorizationParams, type OAuthServerProvider } from "@modelcontextprotocol/server-legacy/auth";
 import type { Config } from "../config.js";
 import { logger } from "../logger.js";
 import { FileClientsStore } from "./clientsStore.js";
@@ -187,7 +185,8 @@ export class GitHubOAuthProvider implements OAuthServerProvider {
         extra: { login: payload.sub },
       };
     } catch {
-      throw new InvalidTokenError("invalid or expired access token");
+      // The v2 bearer middleware turns OAuthError(InvalidToken) into the 401 challenge.
+      throw new OAuthError(OAuthErrorCode.InvalidToken, "invalid or expired access token");
     }
   }
 }
