@@ -273,15 +273,18 @@ describe("follow-up queue", () => {
   });
 
   it("moves a check earlier in the daily job when the dates call for it, never later", async () => {
-    const c = await draft({ start: inDays(10), end: inDays(12) }, undefined, { contentTba: true });
+    const start = inDays(10);
+    const c = await draft({ start, end: inDays(12) }, undefined, { contentTba: true });
     // Scheduled by the old plain back-off: a month away, past the start.
     const late = new Date(Date.now() + 30 * DAY);
     await Collab.updateOne({ _id: c.id }, { $set: { "followUp.nextCheckAt": late, "followUp.lastCheckedAt": new Date(), "followUp.unchanged": 3 } });
     expect(await refreshFollowUps()).toMatchObject({ changed: 0, pulled: 1 });
     const next = (await Collab.findById(c.id).lean())!.followUp.nextCheckAt!.getTime();
-    // 7 days before the start.
-    expect(next).toBeGreaterThan(Date.now() + 2.5 * DAY);
-    expect(next).toBeLessThan(Date.now() + 3.5 * DAY);
+    // 7 days before the start. The start is a date (UTC midnight), so measure from it rather than
+    // from now: after 12:00 UTC "now + 3 days" is more than half a day past that point.
+    const expected = Date.parse(start) - 7 * DAY;
+    expect(next).toBeGreaterThan(expected - 0.5 * DAY);
+    expect(next).toBeLessThan(expected + 0.5 * DAY);
     expect(await refreshFollowUps()).toMatchObject({ pulled: 0 });
   });
 });

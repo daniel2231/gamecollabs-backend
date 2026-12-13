@@ -10,7 +10,7 @@ deploy/           Docker Compose (api, mcp, mongo rs0, cloudflared, backup), env
 prompts/          ChatGPT 예약 작업 / OpenAI 대체 수집 프롬프트
 ```
 
-스택: Node.js 24 LTS, TypeScript 7, Express 5.2, Mongoose 9.11 (MongoDB 8, 단일 노드 레플리카 셋), Zod 4.6, `@modelcontextprotocol/sdk` 1.32, node-cron 4.6, pino 10, Vitest 5, pnpm workspaces.
+스택: Node.js 24 LTS, TypeScript 7, Express 5.2, Mongoose 9.11 (MongoDB 8, 단일 노드 레플리카 셋), Zod 4.6, MCP TypeScript SDK v2.5 (`@modelcontextprotocol/server` + `express`/`node` 어댑터, 프로토콜 2026-07-28 및 2025 클라이언트 동시 지원), node-cron 4.6, pino 10, Vitest 5, pnpm workspaces.
 
 ## 빠른 시작
 
