@@ -210,6 +210,7 @@ async function processCandidate(raw: unknown, index: number, ctx: Context): Prom
     }),
     cover: c.coverImageUrl ? { originalUrl: c.coverImageUrl } : null,
     venues: c.venues,
+    videos: c.videos,
   };
 
   const isGpt = /gpt|openai/i.test(ctx.client);

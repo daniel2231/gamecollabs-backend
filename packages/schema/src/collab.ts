@@ -157,6 +157,57 @@ export const VenueInput = z.object({
 });
 export type VenueInput = z.infer<typeof VenueInput>;
 
+const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/;
+const YOUTUBE_HOSTS = new Set(["youtube.com", "m.youtube.com", "music.youtube.com", "youtube-nocookie.com", "youtu.be"]);
+
+/**
+ * The 11-character video id of a YouTube link (`watch?v=`, `youtu.be/`, `embed/`, `shorts/`, `live/`, `v/`,
+ * also `youtube-nocookie.com`), or the id itself. `null` when it is neither.
+ */
+export function youtubeIdOf(input: string): string | null {
+  const value = input.trim();
+  if (YOUTUBE_ID.test(value)) return value;
+  let url: URL;
+  try {
+    url = new URL(/^https?:\/\//i.test(value) ? value : `https://${value}`);
+  } catch {
+    return null;
+  }
+  const host = url.hostname.toLowerCase().replace(/^www\./, "");
+  if (!YOUTUBE_HOSTS.has(host)) return null;
+  const segments = url.pathname.split("/").filter(Boolean);
+  const id =
+    host === "youtu.be"
+      ? segments[0]
+      : segments[0] === "watch"
+        ? url.searchParams.get("v")
+        : ["embed", "shorts", "live", "v"].includes(segments[0] ?? "")
+          ? segments[1]
+          : null;
+  return id && YOUTUBE_ID.test(id) ? id : null;
+}
+
+/** A YouTube link or video id, stored as the id. */
+export const YouTubeId = z
+  .string()
+  .max(2048)
+  .transform((v, ctx) => {
+    const id = youtubeIdOf(v);
+    if (!id) {
+      ctx.addIssue({ code: "custom", message: "expected a YouTube video link or id" });
+      return z.NEVER;
+    }
+    return id;
+  });
+
+/** An official YouTube video (trailer, PV, announcement) embedded on the detail page. */
+export const VideoInput = z.object({
+  youtubeId: YouTubeId,
+  /** Shown above the player, e.g. "콜라보 PV" / "Collab trailer". */
+  title: Bilingual(200).nullish(),
+});
+export type VideoInput = z.infer<typeof VideoInput>;
+
 export const CoverInput = z.object({
   originalUrl: HttpUrl.nullish(),
   storageKey: z.string().max(512).nullish(),
@@ -182,6 +233,12 @@ export const CollabInput = z.object({
   cover: CoverInput.nullish(),
   /** Offline collabs only; several for chain-wide campaigns. */
   venues: z.array(VenueInput).max(20).default([]),
+  /** Official YouTube videos, in display order; the same video only once. */
+  videos: z
+    .array(VideoInput)
+    .max(10)
+    .refine((v) => new Set(v.map((x) => x.youtubeId)).size === v.length, { message: "the same video is listed twice" })
+    .default([]),
 });
 export type CollabInput = z.infer<typeof CollabInput>;
 

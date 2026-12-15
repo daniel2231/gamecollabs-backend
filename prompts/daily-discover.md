@@ -42,6 +42,8 @@ Today is {{TODAY}}.
   official spelling) and `country` (ISO code, e.g. `JP`). New companies are created from these.
 - `venues` (offline collabs only: cafés, pop-up stores, events, shop campaigns): each venue with
   `name` `{ ko, en }`, `address` exactly as the source writes it, and `url` if there is a venue page.
+- `videos` (optional): official YouTube videos about the collab (trailer, PV, announcement) posted by
+  the game or the partner, as `{ "youtubeId": "<YouTube link>" }`. Never fan uploads or re-uploads.
   For chain-wide campaigns list the chain once (e.g. "All Karaoke Manekineko stores") instead of every shop.
 - `summary`: 1–3 neutral sentences on what the collab adds (items, characters, events, period),
   written in both Korean (`summary.ko`) and English (`summary.en`).

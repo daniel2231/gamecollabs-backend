@@ -358,6 +358,33 @@ describe("public API", () => {
     await Collab.deleteOne({ _id: id });
   });
 
+  it("stores YouTube videos as ids and serves their titles per language", async () => {
+    const videos = [
+      { youtubeId: "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s", title: { ko: "콜라보 PV", en: "Collab trailer" } },
+      { youtubeId: "https://youtu.be/9bZkp7q19f0" },
+    ];
+    const created = await as(admin).post("/v1/admin/collabs").send(draftBody(e.taiko.id, e.jagariko.id, { sources: [{ url: "https://example.com/video" }], videos }));
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const id = created.body.data.id;
+    expect(created.body.data.videos).toEqual([
+      { youtubeId: "dQw4w9WgXcQ", title: { ko: "콜라보 PV", en: "Collab trailer" } },
+      { youtubeId: "9bZkp7q19f0", title: null },
+    ]);
+    // Only YouTube links, each video once.
+    const notYoutube = await as(admin).patch(`/v1/admin/collabs/${id}`).set("if-match", "1").send({ videos: [{ youtubeId: "https://vimeo.com/123456789" }] });
+    expect(notYoutube.status).toBe(422);
+    const twice = await as(admin).patch(`/v1/admin/collabs/${id}`).set("if-match", "1").send({ videos: [{ youtubeId: "dQw4w9WgXcQ" }, { youtubeId: "https://youtu.be/dQw4w9WgXcQ" }] });
+    expect(twice.status).toBe(422);
+    const patched = await as(admin).patch(`/v1/admin/collabs/${id}`).set("if-match", "1").send({ videos: [videos[0]] });
+    expect(patched.status, JSON.stringify(patched.body)).toBe(200);
+    expect(patched.body.data.videos).toEqual([{ youtubeId: "dQw4w9WgXcQ", title: { ko: "콜라보 PV", en: "Collab trailer" } }]);
+    await as(admin).post(`/v1/admin/collabs/${id}/transition`).send({ action: "publish" });
+    const slug = created.body.data.slug;
+    expect((await service().get(`/v1/collabs/${slug}?locale=en`)).body.data.videos).toEqual([{ youtubeId: "dQw4w9WgXcQ", title: "Collab trailer" }]);
+    expect((await service().get(`/v1/collabs/${slug}?locale=ko`)).body.data.videos).toEqual([{ youtubeId: "dQw4w9WgXcQ", title: "콜라보 PV" }]);
+    await Collab.deleteOne({ _id: id });
+  });
+
   it("returns the taxonomy tree", async () => {
     const res = await service().get("/v1/taxonomies?locale=en");
     const mobile = res.body.data.platform.find((t: { key: string }) => t.key === "platform.mobile");

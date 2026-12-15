@@ -177,6 +177,14 @@ describe("ingest", () => {
     expect(doc!.venues).toEqual([{ name: { ko: "콜라보 카페 홍대점", en: "Collab Café Hongdae" }, address: "서울 마포구 와우산로", url: null }]);
   });
 
+  it("keeps official videos of candidates as YouTube ids", async () => {
+    const res = await as(ingest)
+      .post("/v1/ingest/candidates")
+      .send({ client: "chatgpt-mcp", candidates: [candidate({ sources: [{ url: "https://news.example.com/trailer" }], videos: [{ youtubeId: "https://www.youtube.com/shorts/dQw4w9WgXcQ" }] })] });
+    const doc = await Collab.findById(res.body.data.results[0].id).lean();
+    expect(doc!.videos).toEqual([{ youtubeId: "dQw4w9WgXcQ", title: null }]);
+  });
+
   it("rejects candidates missing either language", async () => {
     const res = await as(ingest)
       .post("/v1/ingest/candidates")

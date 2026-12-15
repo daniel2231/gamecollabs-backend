@@ -119,6 +119,7 @@ export function collabDetail(doc: LeanCollab, locale: Locale, tax: TaxonomyIndex
       lastCheckedAt: s.lastCheckedAt?.toISOString() ?? null,
     })),
     venues: (doc.venues ?? []).map((v) => ({ name: pick(v.name, locale), address: v.address ?? null, url: v.url ?? null })),
+    videos: (doc.videos ?? []).map((v) => ({ youtubeId: v.youtubeId, title: pick(v.title, locale) || null })),
     updatedAt: doc.updatedAt?.toISOString() ?? null,
   };
 }
