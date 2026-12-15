@@ -37,6 +37,8 @@ role: developer (makes the game), publisher (publishes/operates it), licensor (o
 brand_partner (brand, food & beverage, retail), organizer (venue or event operator).
 For offline collabs (cafés, pop-up stores, events, shop campaigns) add venues: the official venue
 name in Korean and English, the address as officially written, and the venue page URL if any.
+When the game or the partner posted an official YouTube video about the collab (trailer, PV,
+announcement), add it to videos as { youtubeId: "<the YouTube link>" }; never a fan or re-upload video.
 
 Follow-ups: collabs announced without dates (start not out, only the month known, end not announced)
 or without their content (contentTba) are re-checked on a schedule. list_followups returns the ones due; look each up again (official site,
@@ -129,6 +131,7 @@ function detailRow(c: AdminCollab) {
     contentTba: !!c.contentTba,
     sourceTypes: sources.map((s) => (s.isPrimary ? `${s.type ?? "press"}*` : (s.type ?? "press"))),
     venues: Array.isArray(c.venues) ? c.venues.length : 0,
+    videos: Array.isArray(c.videos) ? c.videos.length : 0,
     hasCover: !!c.cover,
   };
 }
@@ -311,7 +314,7 @@ function registerAdminTools(server: McpServer, api: ApiClient, logged: Logged) {
           .union([z.boolean(), z.enum(["true", "false"]).transform((v) => v === "true")])
           .default(false)
           .describe(
-            "Add the fields an audit checks: category, regions, platforms, collabTypes, companies with roles, ko and en names of each party, contentTba, sourceTypes (* marks the primary source), venue count and whether a cover is set. Summaries are not included; use get_collab for those.",
+            "Add the fields an audit checks: category, regions, platforms, collabTypes, companies with roles, ko and en names of each party, contentTba, sourceTypes (* marks the primary source), venue and video counts and whether a cover is set. Summaries are not included; use get_collab for those.",
           ),
         limit: z.number().int().min(1).max(100).default(50),
         audit: z

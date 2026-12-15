@@ -105,3 +105,34 @@ describe("SubmissionInput feedback", () => {
     expect(issues).toEqual(["category", "path"]);
   });
 });
+
+describe("YouTube videos", () => {
+  it("reads the video id from the usual YouTube links", async () => {
+    const { youtubeIdOf } = await import("../src/index.js");
+    const id = "dQw4w9WgXcQ";
+    for (const link of [
+      id,
+      `https://www.youtube.com/watch?v=${id}`,
+      `https://m.youtube.com/watch?feature=share&v=${id}&t=10s`,
+      `youtube.com/watch?v=${id}`,
+      `https://youtu.be/${id}?si=abc`,
+      `https://www.youtube.com/embed/${id}`,
+      `https://www.youtube-nocookie.com/embed/${id}?start=5`,
+      `https://www.youtube.com/shorts/${id}`,
+      `https://www.youtube.com/live/${id}`,
+    ]) {
+      expect(youtubeIdOf(link), link).toBe(id);
+    }
+    for (const bad of ["", "not a video", "https://vimeo.com/123456789", `https://evil.example/watch?v=${id}`, "https://www.youtube.com/@channel", "https://youtu.be/short"]) {
+      expect(youtubeIdOf(bad), bad).toBeNull();
+    }
+  });
+
+  it("stores links as ids and refuses the same video twice", async () => {
+    const { CollabPatch } = await import("../src/index.js");
+    expect(CollabPatch.parse({ videos: [{ youtubeId: "https://youtu.be/dQw4w9WgXcQ" }] })).toEqual({ videos: [{ youtubeId: "dQw4w9WgXcQ" }] });
+    expect(CollabPatch.safeParse({ videos: [{ youtubeId: "dQw4w9WgXcQ" }, { youtubeId: "https://youtu.be/dQw4w9WgXcQ" }] }).success).toBe(false);
+    expect(CollabPatch.safeParse({ videos: [{ youtubeId: "https://example.com/video.mp4" }] }).success).toBe(false);
+    expect(CollabPatch.safeParse({ videos: [{ youtubeId: "dQw4w9WgXcQ", title: { ko: "PV" } }] }).success).toBe(false);
+  });
+});

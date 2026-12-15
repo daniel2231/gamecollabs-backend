@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { HttpUrl, IsoDateOrMonth, ObjectIdString, Slug } from "./common.js";
-import { CompanyRole, SourceType, VenueInput } from "./collab.js";
+import { CompanyRole, SourceType, VenueInput, VideoInput } from "./collab.js";
 
 export const MAX_CANDIDATES_PER_CALL = 20;
 
@@ -73,6 +73,8 @@ export const IngestCandidate = z.object({
     coverImageUrl: HttpUrl.nullish(),
     /** Offline collabs: where it happens (name in ko/en, address as officially written). */
     venues: z.array(VenueInput).max(20).default([]),
+    /** Official YouTube videos about the collab (trailer, PV), as links; only from the official channels. */
+    videos: z.array(VideoInput).max(10).default([]),
     confidence: z.number().min(0).max(1).nullish(),
     notes: z.string().trim().max(2000).nullish(),
   });

@@ -67,6 +67,14 @@ const venueSchema = new Schema(
   },
   { _id: false },
 );
+const videoSchema = new Schema(
+  {
+    youtubeId: { type: String, required: true },
+    title: { type: snapshotName, default: null },
+  },
+  { _id: false },
+);
+
 const coverSchema = new Schema(
   {
     storageKey: str,
@@ -120,6 +128,8 @@ const collabSchema = new Schema(
     cover: { type: coverSchema, default: null },
     /** Offline collabs: shops/venues where it takes place. */
     venues: { type: [venueSchema], default: [] },
+    /** Official YouTube videos (trailer, PV), in display order. */
+    videos: { type: [videoSchema], default: [] },
     review: {
       createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
       reviewedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
