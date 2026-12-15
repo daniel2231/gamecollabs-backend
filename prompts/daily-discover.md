@@ -24,6 +24,11 @@ Today is {{TODAY}}.
 - Only state what the source states. If a date is not announced, omit it rather than guess;
   use `YYYY-MM` when only the month is known and `endKind: "tba"` when the end is undecided,
   `"permanent"` when the content stays.
+- A stated month, quarter or season ("July 2027", "Q3 2027", "summer 2027") is the start:
+  send its first month as `period.start` (`"2027-07"`), not as `expectedStart`. Only a wider window
+  ("early 2027", "first half of 2027", "September to December 2027") goes in `period.expectedStart`
+  (its first month) with `start` left out; such a draft shows the start as unknown and cannot be
+  published until a start is set.
 - A newly announced collab without a start date is still worth submitting: leave
   `period.start` out and it is kept as a draft until the date is known.
 - When the announcement does not say yet what the collab adds (only "collab coming", a teaser

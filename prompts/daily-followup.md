@@ -11,8 +11,9 @@ has not been announced, or what the collab adds (items, skins, events) is not ou
 2. For each collab, search for news published since it was added: the official site and social
    accounts, press releases, patch notes, store pages, then press articles. What to look for
    depends on `reason`:
-   - `start_tba`: the start date (and what the collab adds, if the summary is still vague). If there is
-     still no date but a source now names a rough window ("early 2027", "September to December 2027"),
+   - `start_tba`: the start date (and what the collab adds, if the summary is still vague). A source that
+     now names a month, quarter or season ("July 2027", "Q3 2027") gives the start: report it as
+     `period.start` (`2027-07`). If it only names a wider window ("early 2027", "September to December 2027"),
      report it as `period.expectedStart` (the window's first month, `2027-01`, `2027-09`) with `start` left out;
    - `month_only`: the exact start date;
    - `end_tba` / `end_missing`: the end date, or a statement that the content stays

@@ -108,9 +108,10 @@ export const PeriodInput = z
      */
     expectedEnd: IsoDateOrMonth.nullish(),
     /**
-     * Only without `start`, and only when a source names a rough window ("early 2027", "September to
-     * December 2027"): the first month (`YYYY-MM`) or day of that window. Schedules the re-checks; never shown
-     * as the start. Leave it out when nothing is stated.
+     * Only without `start`, and only when a source names a window wider than a quarter ("early 2027",
+     * "September to December 2027"): the first month (`YYYY-MM`) or day of that window. Schedules the re-checks;
+     * never shown as the start. A stated month, quarter or season ("July 2027", "Q3 2027") is the start
+     * (`start: "2027-07"`) instead. Leave it out when nothing is stated.
      */
     expectedStart: IsoDateOrMonth.nullish(),
   })
