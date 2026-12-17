@@ -51,7 +51,10 @@ export const IngestCandidate = z.object({
         end: IsoDateOrMonth.nullish(),
         /** `conditional` (sold while stocks last, tied to another event) is set by admins and follow-ups. */
         endKind: z.enum(["fixed", "permanent", "tba"]).default("tba"),
-        /** Without `start` only: first month (`YYYY-MM`) of the window a source names ("early 2027" → 2027-01). */
+        /**
+         * Without `start` only: first month (`YYYY-MM`) of a window wider than a quarter ("early 2027" → 2027-01).
+         * A stated month, quarter or season ("July 2027", "Q3 2027") is the start instead: `start: "2027-07"`.
+         */
         expectedStart: IsoDateOrMonth.nullish(),
       })
       .refine((p) => !(p.end && !p.start), { message: "end requires start", path: ["end"] })

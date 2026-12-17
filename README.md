@@ -182,7 +182,7 @@ docker compose exec api node dist/cli/index.js flag-content-tba --apply --slugs 
   - 어떤 경우에도 다음 확인은 하루 뒤보다 빠르지 않습니다.
 - 확인 순서 (`due`): 발행 → 검수 중 → 초안 순, 같은 상태 안에서는 진행 중 → 시작이 가까운 순 → `expectedStart`가 가까운 순 → 날짜 단서 없음, 그다음 오래 기다린 순입니다.
 - 알림(`escalated`): 연속 무변화가 2번 이상이고 다음 중 하나일 때 한 번 알림을 보냅니다. `start_tba`는 `expectedStart` 시기가 끝나고 30일이 지났을 때(없으면 대상이 된 지 120일), 종료일 사유는 시작 후 60일, `content_tba`는 시작 후 7일이 지났을 때입니다. `month_only`는 그 달이 끝나면 사유가 바뀌므로 알림이 없습니다. 날짜와 상관없이 연속 무변화 8번이면 알림을 보냅니다. 사람이 날짜를 넣거나, `permanent`·`conditional`로 바꾸거나, 보관할지 결정합니다. 대상이 된 시점은 `followUp.since`에 남습니다.
-- `expectedStart` (`YYYY-MM` 또는 `YYYY-MM-DD`): 시작일이 없을 때만, 출처가 "2027년 초", "2027년 9~12월"처럼 대략적인 시기를 줄 때 그 첫 달을 넣습니다. 확인 일정에만 쓰고 시작일로 보이지 않으며 공개 API에도 나가지 않습니다. 수집 후보, `update_collab`, `report_followup`에서 받습니다.
+- `expectedStart` (`YYYY-MM` 또는 `YYYY-MM-DD`): 시작일이 없을 때만, 출처가 "2027년 초", "2027년 9~12월"처럼 분기보다 넓은 시기를 줄 때 그 첫 달을 넣습니다. "2027년 7월", "2027년 3분기", "2027년 여름"처럼 월·분기·시즌이 나오면 그 첫 달이 시작일(`start: "2027-07"`, 월 단위)이고 바로 게시할 수 있습니다. 확인 일정에만 쓰고 시작일로 보이지 않으며 공개 API에도 나가지 않습니다. 수집 후보, `update_collab`, `report_followup`에서 받습니다.
 - MCP 도구 (`/mcp`, `/mcp/admin` 둘 다): `list_followups`로 확인할 콜라보를 받고, `report_followup`으로 결과를 보냅니다. 예약 작업 프롬프트는 `prompts/daily-followup.md`입니다.
   - `no_change`: 다음 확인일만 뒤로 미룹니다 (`rev`는 바뀌지 않음).
   - `updated`: **초안은 바로 수정**합니다 (`rev` 확인, 변경 이력 기록, 새 출처는 기존 출처 뒤에 추가). 이때 바뀌기 전 값과 바뀐 내용을 `followUp.applied`에 남겨, 관리자가 확인할 때까지 `applied` 목록과 관리자 화면에 보입니다(여러 번 바뀌면 처음 값 → 마지막 값으로 합칩니다). **검수 중·발행된 콜라보는 수정하지 않고 제안(`followUp.proposal`)으로 저장**하고 알림을 보냅니다. 제안이 처리될 때까지 그 콜라보는 확인 대상에서 빠집니다.

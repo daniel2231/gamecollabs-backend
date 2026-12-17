@@ -25,9 +25,11 @@ submit_collab_candidates (max ${MAX_CANDIDATES_PER_CALL} per call). Submissions 
 and published only after a person reviews them. Every candidate needs a title and a summary
 in both Korean and English, and at least one public source URL; never invent dates or
 details that the source does not state. When the start date has not been announced, leave
-period.start out: the candidate is still stored as a draft for review. If the source names a rough window
-instead ("early 2027", "September to December 2027"), give its first month as period.expectedStart (2027-01, 2027-09):
-it only schedules the re-checks. When the announcement does
+period.start out: the candidate is still stored as a draft for review. When the source names only a month, a
+quarter or a season ("July 2027", "Q3 2027", "summer 2027"), that is the start: give its first month as period.start
+(2027-07), never as expectedStart. Only a wider window ("early 2027", "first half of 2027", "September to December 2027")
+goes in period.expectedStart as its first month (2027-01, 2027-09), with start left out: it only schedules the re-checks
+and the collab cannot be published until a start is set. When the announcement does
 not say yet what the collab adds (items, skins, events), set contentTba: true so it is re-checked.
 Always give game.names, partner.names and companies[].names (official Korean and English
 names, plus the original-script name when it differs; for companies also country as ISO
@@ -89,6 +91,11 @@ followup_queue shows re-check proposals (changes found for collabs under review 
 escalated collabs (no news after many checks: set the dates, endKind "permanent" or "conditional", or archive);
 resolve_followup applies a proposal (rev required, same rules as update_collab) or dismisses it.`;
 
+/** Stored ISO instant as `YYYY-MM` for month precision, else `YYYY-MM-DD`. */
+function dateOf(iso: string | null | undefined, precision: string | null | undefined) {
+  return iso ? iso.slice(0, precision === "month" ? 7 : 10) : null;
+}
+
 /** Compact row for lists: enough to pick what to open with get_collab. */
 function row(c: AdminCollab) {
   return {
@@ -97,8 +104,9 @@ function row(c: AdminCollab) {
     status: c.status,
     rev: c.rev,
     title: { ko: c.i18n?.ko?.title, en: c.i18n?.en?.title },
-    start: c.period?.start?.slice(0, 10) ?? null,
-    end: c.period?.end?.slice(0, 10) ?? null,
+    start: dateOf(c.period?.start, c.period?.precision),
+    end: dateOf(c.period?.end, c.period?.precision),
+    ...(!c.period?.start && c.period?.expectedStart ? { expectedStart: dateOf(c.period.expectedStart, c.period.expectedStartPrecision) } : {}),
     endKind: c.period?.endKind,
     ...(c.period?.endKind === "conditional" ? { endCondition: c.period?.endCondition ?? null } : {}),
     parties: c.parties?.map((p) => ({ role: p.role, slug: p.slug, linked: !!p.propertyId, name: p.name?.en ?? p.name?.ko ?? null })),
@@ -222,7 +230,7 @@ export function createMcpServer(api: ApiClient, opts: { admin?: boolean } = {}):
     "submit_collab_candidates",
     {
       title: "Submit collab candidates",
-      description: `Submits up to ${MAX_CANDIDATES_PER_CALL} newly found collabs. The server re-validates everything (schema, source URL reachability, taxonomy mapping, duplicates) and stores accepted ones as drafts for human review; it never publishes. Resubmitting the same source URL does not create a second draft. Omit period.start when no start date has been announced (do not guess one); when the source names a rough window ("early 2027"), give its first month as period.expectedStart; set contentTba: true when what the collab adds is not announced yet. Give game.names / partner.names / companies[].names ({ ko, en, original? }) so a game, IP or company that is not in the tracker yet is created and linked. Returns created / duplicate / rejected per candidate with reasons.`,
+      description: `Submits up to ${MAX_CANDIDATES_PER_CALL} newly found collabs. The server re-validates everything (schema, source URL reachability, taxonomy mapping, duplicates) and stores accepted ones as drafts for human review; it never publishes. Resubmitting the same source URL does not create a second draft. Omit period.start when no start date has been announced (do not guess one); a stated month, quarter or season ("July 2027", "Q3 2027") is the start as YYYY-MM (period.start: "2027-07"); only a wider window ("early 2027", "first half of 2027") goes in period.expectedStart as its first month; set contentTba: true when what the collab adds is not announced yet. Give game.names / partner.names / companies[].names ({ ko, en, original? }) so a game, IP or company that is not in the tracker yet is created and linked. Returns created / duplicate / rejected per candidate with reasons.`,
       inputSchema: z.object({ candidates: z.array(IngestCandidate).min(1).max(MAX_CANDIDATES_PER_CALL) }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
@@ -249,7 +257,7 @@ export function createMcpServer(api: ApiClient, opts: { admin?: boolean } = {}):
     {
       title: "Report a collab re-check",
       description:
-        'Records the result of re-checking one collab from list_followups. outcome "no_change": nothing new is public (schedules the next check). outcome "updated": pass rev (from list_followups), changes.period (complete period: start, end, endKind fixed|permanent|tba|conditional; conditional needs endCondition sold_out|tied_event|other, plus endNote {ko,en} and expectedEnd when stated; without start, expectedStart when a rough window is stated; YYYY-MM-DD or YYYY-MM) and/or changes.i18n (whole ko and en title/summary) and/or changes.contentTba (false once the content is announced; send it with the i18n that describes it), and the sources stating it (added to the stored ones). Drafts are updated at once; collabs under review or published get a proposal that an admin applies or dismisses.',
+        'Records the result of re-checking one collab from list_followups. outcome "no_change": nothing new is public (schedules the next check). outcome "updated": pass rev (from list_followups), changes.period (complete period: start, end, endKind fixed|permanent|tba|conditional; conditional needs endCondition sold_out|tied_event|other, plus endNote {ko,en} and expectedEnd when stated; a stated month, quarter or season is the start as YYYY-MM; without start, expectedStart only when a wider window is stated; YYYY-MM-DD or YYYY-MM) and/or changes.i18n (whole ko and en title/summary) and/or changes.contentTba (false once the content is announced; send it with the i18n that describes it), and the sources stating it (added to the stored ones). Drafts are updated at once; collabs under review or published get a proposal that an admin applies or dismisses.',
       inputSchema: z.object({ id_or_slug: z.string().trim().min(1).max(200).describe("id or slug from list_followups"), report: FollowUpReport }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
@@ -385,7 +393,7 @@ function registerAdminTools(server: McpServer, api: ApiClient, logged: Logged) {
     {
       title: "Update a collab (admin)",
       description:
-        "Changes fields of a collab. Each top-level field in `patch` replaces the stored value (send the whole i18n object with ko and en, the whole sources/parties/companies arrays). Parties link games/IPs with { propertyId, role: host|partner }. Dates: YYYY-MM-DD or YYYY-MM; period.endKind fixed|permanent|tba|conditional (conditional: no end date, endCondition sold_out|tied_event|other required, endNote {ko,en} and expectedEnd optional; expectedStart (YYYY-MM or YYYY-MM-DD) only without start, the first month of a stated rough window). `rev` must be the current rev from get_collab (a stale rev is refused).",
+        "Changes fields of a collab. Each top-level field in `patch` replaces the stored value (send the whole i18n object with ko and en, the whole sources/parties/companies arrays). Parties link games/IPs with { propertyId, role: host|partner }. Dates: YYYY-MM-DD or YYYY-MM; period.endKind fixed|permanent|tba|conditional (conditional: no end date, endCondition sold_out|tied_event|other required, endNote {ko,en} and expectedEnd optional; a stated month, quarter or season is period.start as YYYY-MM; expectedStart (YYYY-MM or YYYY-MM-DD) only without start, the first month of a stated window wider than a quarter). `rev` must be the current rev from get_collab (a stale rev is refused).",
       inputSchema: z.object({ id_or_slug: IdOrSlug, rev: z.number().int().min(1), patch: CollabPatch }),
       annotations: { ...write, idempotentHint: true },
     },

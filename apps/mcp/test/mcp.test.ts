@@ -47,7 +47,11 @@ beforeAll(async () => {
   };
   api.get("/v1/admin/collabs", (req, res) =>
     res.json({
-      data: [{ ...doc, ...auditFields }],
+      data: [
+        { ...doc, ...auditFields },
+        { ...doc, id: "6ac8ddb4baf0384ec4d7163d", slug: "month", period: { start: "2027-07-01T00:00:00.000Z", end: null, precision: "month", endKind: "tba" } },
+        { ...doc, id: "6ac8ddb4baf0384ec4d7163e", slug: "window", period: { start: null, end: null, precision: "unknown", endKind: "tba", expectedStart: "2027-01-01T00:00:00.000Z", expectedStartPrecision: "month" } },
+      ],
       meta: { nextCursor: req.query.cursor ? null : "next-page", counts: { draft: 1, in_review: 0, published: 0, archived: 0 } },
     }),
   );
@@ -345,6 +349,10 @@ describe("admin endpoint", () => {
     expect(nextCall.path).toContain("from=2026-11-01");
     expect(nextCall.path).toContain("status=published");
     expect(list.items[0]).not.toHaveProperty("companies");
+    expect(list.items[0]).not.toHaveProperty("expectedStart");
+    // Month-precision dates stay YYYY-MM so a known month is not read as a day; a window without a start shows as expectedStart.
+    expect(list.items[1]).toMatchObject({ slug: "month", start: "2027-07", end: null });
+    expect(list.items[2]).toMatchObject({ slug: "window", start: null, expectedStart: "2027-01" });
 
     const detailed = JSON.parse((await call("list_collabs", { detail: true })).content[0]!.text).items[0];
     expect(detailed).toMatchObject({
