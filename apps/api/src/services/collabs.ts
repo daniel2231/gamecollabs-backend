@@ -350,7 +350,9 @@ export async function patchCollab(id: string, patch: CollabPatch, ifMatch: numbe
 
     const diff = diffOf(before, snapshot(doc));
     if (Object.keys(diff).length === 0) return { doc, changed: false, oldSlug, oldEntities, oldTags };
-    if (doc.status === "published") assertPublishable(doc);
+    // A published collab may lose a start date that turns out not to be announced (a correction): it stays
+    // published with an unknown start (phase "unknown") rather than keeping a date nobody stated.
+    if (doc.status === "published") assertPublishable(doc, { requireStart: false });
     await doc.save({ session });
     await recordRevision(doc, actor, "update", diff, session);
     if (doc.status === "published") {
@@ -365,8 +367,11 @@ export async function patchCollab(id: string, patch: CollabPatch, ifMatch: numbe
 
 /* ------------------------------------------------------------------ workflow */
 
-/** Required before a collab can be (or stay) published. */
-export function assertPublishable(doc: CollabDoc) {
+/**
+ * Required before a collab can be (or stay) published. The start date is required to publish but not to stay
+ * published (`requireStart: false`), so a correction can take back a start date that was never announced.
+ */
+export function assertPublishable(doc: CollabDoc, { requireStart = true }: { requireStart?: boolean } = {}) {
   const fields: Record<string, string[]> = {};
   const add = (k: string, m: string) => (fields[k] ??= []).push(m);
   for (const locale of ["ko", "en"] as const) {
@@ -380,7 +385,7 @@ export function assertPublishable(doc: CollabDoc) {
     if (!p.kind) add(`parties.${i}.kind`, "required to publish");
   });
   if (!doc.category) add("category", "required to publish");
-  if (!doc.period?.start) add("period.start", "required to publish");
+  if (requireStart && !doc.period?.start) add("period.start", "required to publish");
   if (!doc.sources.length) add("sources", "at least one source is required");
   if (Object.keys(fields).length) throw validationFailed(fields, "collab is not publishable");
 }

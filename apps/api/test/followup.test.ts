@@ -3,7 +3,7 @@ import { Collab } from "../src/models/collab.js";
 import { Revision } from "../src/models/support.js";
 import { ESCALATE } from "../src/lib/followUp.js";
 import { refreshFollowUps } from "../src/services/followUps.js";
-import { adminJwt, apiToken, as, draftBody, seedEntities, setupDb, teardownDb } from "./helpers.js";
+import { SERVICE_TOKEN, adminJwt, apiToken, as, draftBody, seedEntities, setupDb, teardownDb } from "./helpers.js";
 
 const DAY = 86_400_000;
 const iso = (d: Date) => d.toISOString().slice(0, 10);
@@ -206,6 +206,33 @@ describe("follow-up queue", () => {
     stored = await Collab.findById(c.id).lean();
     expect(iso(stored!.period.end!)).toBe(end);
     expect(stored!.sources).toHaveLength(2);
+  });
+
+  it("applies a proposal that takes back a published collab's start date", async () => {
+    const c = await publish((await draft({ start: "2027-07", endKind: "tba" })).id);
+    const report = {
+      outcome: "updated",
+      rev: c.rev,
+      changes: { period: { expectedStart: "2027-07", endKind: "tba" } },
+      sources: [{ url: "https://example.com/q3", type: "official" }],
+      note: "only Q3 2027 announced",
+    };
+    expect((await as(ingest).post(`/v1/ingest/followups/${c.id}`).send(report)).body.data).toMatchObject({ result: "proposed" });
+    const applied = await as(admin).post(`/v1/admin/collabs/${c.id}/followup`).set("if-match", String(c.rev)).send({ action: "apply" });
+    expect(applied.status, JSON.stringify(applied.body)).toBe(200);
+    expect(applied.body.data).toMatchObject({ status: "published", followUp: { reason: "start_tba", proposal: null } });
+    const stored = await Collab.findById(c.id).lean();
+    expect(stored!.period.start).toBeNull();
+    expect(iso(stored!.period.expectedStart!)).toBe("2027-07-01");
+    const pub = await as(SERVICE_TOKEN).get(`/v1/collabs/${c.slug}?locale=en`);
+    expect(pub.body.data).toMatchObject({ phase: "unknown", period: { start: null, precision: "unknown" } });
+  });
+
+  it("still requires a start date to publish", async () => {
+    const c = await draft({ expectedStart: "2027-07", endKind: "tba" });
+    const res = await as(admin).post(`/v1/admin/collabs/${c.id}/transition`).send({ action: "publish" });
+    expect(res.status).toBe(422);
+    expect(Object.keys(res.body.error.fields)).toContain("period.start");
   });
 
   it("dismisses proposals and resumes checking", async () => {
